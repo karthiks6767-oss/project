@@ -1,0 +1,6 @@
+{
+  "name": "Vendor Performance & Invoice Management System",
+  "description": "Enterprise procurement, vendor scorecarding, 3-way invoice matching, and payment tracking platform with dedicated Buyer and Vendor portals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

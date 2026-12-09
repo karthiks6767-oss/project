@@ -234,3 +234,23 @@ export interface VendorBackgroundProfile {
   priorDeliveries: PriorClientDelivery[];
 }
 
+export interface DealRating {
+  id: string;
+  poId: string;
+  poTitle: string;
+  vendorId: string;
+  vendorName: string;
+  dealValue: number;
+  completedDate: string;
+  ratedDate: string;
+  ratedBy: string;
+  overallRating: number;
+  deliveryRating: number;
+  qualityRating: number;
+  communicationRating: number;
+  pricingRating: number;
+  wouldRehire: boolean;
+  comment: string;
+}
+
+

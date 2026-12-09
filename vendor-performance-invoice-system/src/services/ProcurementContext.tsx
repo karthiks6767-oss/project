@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   AuthUser,
+  DealRating,
   DeliveryRecord,
   DeliveryStatus,
   GoodsReceipt,
@@ -24,6 +25,7 @@ import {
   loadSnapshot,
   loadStoredUser,
   ProcurementSnapshot,
+  registerVendorAccountRecord,
   saveSnapshot,
   saveStoredUser,
 } from '../services/procurementService';
@@ -55,6 +57,28 @@ interface LogGRNInput {
   notes: string;
 }
 
+interface SubmitDealRatingInput {
+  poId: string;
+  deliveryRating: number;
+  qualityRating: number;
+  communicationRating: number;
+  pricingRating: number;
+  wouldRehire: boolean;
+  comment: string;
+}
+
+interface RegisterVendorInput {
+  companyName: string;
+  category: string;
+  contactName: string;
+  email: string;
+  phone: string;
+  address: string;
+  taxId: string;
+  paymentTerms: Vendor['paymentTerms'];
+  password: string;
+}
+
 interface ProcurementContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
@@ -64,16 +88,18 @@ interface ProcurementContextValue {
   grns: GoodsReceipt[];
   invoices: Invoice[];
   payments: PaymentRecord[];
+  dealRatings: DealRating[];
   toasts: ToastMessage[];
   login: (role: UserRole, email: string, password: string, remember: boolean) => AuthResult;
+  registerVendorAccount: (input: RegisterVendorInput) => AuthResult;
   hasPermission: (permission: Permission) => boolean;
   switchDemoRole: (role: UserRole) => void;
+  selectVendorWorkspace: (vendorId: string) => void;
   logout: () => void;
   resetDemoData: () => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
-  // Vendor CRUD
-  addVendor: (vendor: Omit<Vendor, 'id' | 'joinedDate' | 'totalSpend'>) => void;
+  // Vendor Management (manage/update/delete; registration happens via Vendor Portal)
   updateVendor: (id: string, updates: Partial<Vendor>) => void;
   deleteVendor: (id: string) => void;
   // Purchase Order actions
@@ -99,6 +125,8 @@ interface ProcurementContextValue {
     method: PaymentRecord['method'],
     referenceCode: string
   ) => void;
+  // Post-deal vendor rating
+  submitDealRating: (input: SubmitDealRatingInput) => void;
 }
 
 const ProcurementContext = createContext<ProcurementContextValue | undefined>(undefined);
@@ -111,6 +139,17 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     saveSnapshot(snapshot);
   }, [snapshot]);
+
+  // Sync changes made in other browser tabs (e.g. Vendor registering in Tab A -> Buyer seeing in Tab B)
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'vpims_enterprise_store_v2') {
+        setSnapshot(loadSnapshot());
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -204,6 +243,28 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [addToast]
   );
 
+  const selectVendorWorkspace = useCallback(
+    (vendorId: string) => {
+      if (!user || user.role !== 'vendor') return;
+      const target = snapshot.vendors.find((v) => v.id === vendorId);
+      if (!target) return;
+      const updatedUser: AuthUser = {
+        ...user,
+        vendorId: target.id,
+        organization: target.name,
+        name: target.contactName || user.name,
+      };
+      setUser(updatedUser);
+      saveStoredUser(updatedUser, true);
+      addToast({
+        type: 'info',
+        title: `Switched to ${target.name}`,
+        description: `Viewing Vendor Portal as ${target.id}.`,
+      });
+    },
+    [user, snapshot.vendors, addToast]
+  );
+
   const logout = useCallback(() => {
     setUser(null);
     saveStoredUser(null, false);
@@ -224,31 +285,69 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
     });
   }, [addToast]);
 
-  const addVendor = useCallback(
-    (vendorData: Omit<Vendor, 'id' | 'joinedDate' | 'totalSpend'>) => {
-      if (!requirePermission('buyer:vendors:manage')) return;
-      const existingMax = snapshot.vendors.reduce((max, v) => {
+  const registerVendorAccount = useCallback(
+    (input: RegisterVendorInput): AuthResult => {
+      const latestSnapshot = loadSnapshot();
+      const existingMax = latestSnapshot.vendors.reduce((max, v) => {
         const parsed = Number.parseInt(v.id.replace('VND-', ''), 10);
         return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
       }, 100);
-      const nextNum = existingMax + 1;
+      const nextVendorId = `VND-${existingMax + 1}`;
+
+      const result = registerVendorAccountRecord({
+        vendorId: nextVendorId,
+        companyName: input.companyName,
+        contactName: input.contactName,
+        email: input.email,
+        password: input.password,
+      });
+
+      if (!result.success) {
+        addToast({
+          type: 'error',
+          title: 'Registration failed',
+          description: result.error,
+        });
+        return result;
+      }
+
       const newVendor: Vendor = {
-        ...vendorData,
-        id: `VND-${nextNum}`,
-        joinedDate: new Date().toISOString().slice(0, 10),
+        id: nextVendorId,
+        name: input.companyName.trim(),
+        category: input.category,
+        contactName: input.contactName.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        address: input.address.trim(),
+        taxId: input.taxId.trim() || 'Pending EIN',
+        paymentTerms: input.paymentTerms,
+        bankAccountMasked: '•••• 0000 (Pending Setup)',
+        status: 'Under Review',
+        onTimeRate: 0,
+        qualityScore: 0,
+        invoiceAccuracy: 0,
+        overallScore: 0,
         totalSpend: 0,
+        joinedDate: new Date().toISOString().slice(0, 10),
       };
-      setSnapshot((prev) => ({
-        ...prev,
-        vendors: [newVendor, ...prev.vendors],
-      }));
+
+      const updatedSnapshot: ProcurementSnapshot = {
+        ...latestSnapshot,
+        vendors: [newVendor, ...latestSnapshot.vendors],
+      };
+      saveSnapshot(updatedSnapshot);
+      setSnapshot(updatedSnapshot);
+      setUser(result.user);
+      saveStoredUser(result.user, true);
+
       addToast({
         type: 'success',
-        title: 'Vendor onboarded',
-        description: `${newVendor.name} (${newVendor.id}) added to approved directory.`,
+        title: 'Vendor account registered',
+        description: `${newVendor.name} (${newVendor.id}) registered and sent to Buyer Vendor Management.`,
       });
+      return result;
     },
-    [requirePermission, snapshot.vendors, addToast]
+    [addToast]
   );
 
   const updateVendor = useCallback(
@@ -259,43 +358,56 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
       setSnapshot((prev) => {
         const exists = prev.vendors.some((v) => v.id === id);
-        if (exists) {
-          return {
-            ...prev,
-            vendors: prev.vendors.map((v) => (v.id === id ? { ...v, ...updates } : v)),
-          };
-        }
-        const created: Vendor = {
-          id,
-          name: updates.name || 'Vendor Partner',
-          category: updates.category || 'Logistics & Freight',
-          contactName: updates.contactName || '',
-          email: updates.email || '',
-          phone: updates.phone || '',
-          address: updates.address || '',
-          taxId: updates.taxId || 'Pending EIN',
-          paymentTerms: updates.paymentTerms || 'Net 30',
-          bankAccountMasked: updates.bankAccountMasked || '•••• 0000 (Pending Setup)',
-          status: updates.status || 'Active',
-          onTimeRate: updates.onTimeRate ?? 0,
-          qualityScore: updates.qualityScore ?? 0,
-          invoiceAccuracy: updates.invoiceAccuracy ?? 0,
-          overallScore: updates.overallScore ?? 0,
-          totalSpend: updates.totalSpend ?? 0,
-          joinedDate: new Date().toISOString().slice(0, 10),
-        };
-        return {
+        const nextVendors = exists
+          ? prev.vendors.map((v) => (v.id === id ? { ...v, ...updates } : v))
+          : [
+              {
+                id,
+                name: updates.name || 'Vendor Partner',
+                category: updates.category || 'Logistics & Freight',
+                contactName: updates.contactName || '',
+                email: updates.email || '',
+                phone: updates.phone || '',
+                address: updates.address || '',
+                taxId: updates.taxId || 'Pending EIN',
+                paymentTerms: updates.paymentTerms || 'Net 30',
+                bankAccountMasked: updates.bankAccountMasked || '•••• 0000 (Pending Setup)',
+                status: updates.status || (user?.role === 'vendor' ? 'Under Review' : 'Active'),
+                onTimeRate: updates.onTimeRate ?? 0,
+                qualityScore: updates.qualityScore ?? 0,
+                invoiceAccuracy: updates.invoiceAccuracy ?? 0,
+                overallScore: updates.overallScore ?? 0,
+                totalSpend: updates.totalSpend ?? 0,
+                joinedDate: new Date().toISOString().slice(0, 10),
+              },
+              ...prev.vendors,
+            ];
+
+        const nextSnapshot = {
           ...prev,
-          vendors: [created, ...prev.vendors],
+          vendors: nextVendors,
         };
+        saveSnapshot(nextSnapshot);
+        return nextSnapshot;
       });
+
+      if (user && user.role === 'vendor' && user.vendorId === id) {
+        const syncedUser: AuthUser = {
+          ...user,
+          organization: updates.name || user.organization,
+          name: updates.contactName || user.name,
+        };
+        setUser(syncedUser);
+        saveStoredUser(syncedUser, true);
+      }
+
       addToast({
         type: 'success',
         title: 'Vendor profile updated',
-        description: `Changes saved for ${updates.name || id}.`,
+        description: `Changes saved for ${updates.name || id} and synced with Buyer Portal.`,
       });
     },
-    [hasPermission, requirePermission, addToast]
+    [hasPermission, requirePermission, user, addToast]
   );
 
   const deleteVendor = useCallback(
@@ -672,12 +784,19 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         const updatedPOs = prev.purchaseOrders.map((po) =>
           po.id === target.poId ? { ...po, status: 'Closed' as const } : po
         );
+        const wasPaid = target.status === 'Paid';
+        const updatedVendors = wasPaid
+          ? prev.vendors
+          : prev.vendors.map((v) =>
+              v.id === target.vendorId ? { ...v, totalSpend: v.totalSpend + target.amount } : v
+            );
 
         return {
           ...prev,
           payments: updatedPayments,
           invoices: updatedInvoices,
           purchaseOrders: updatedPOs,
+          vendors: updatedVendors,
         };
       });
 
@@ -688,6 +807,88 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
       });
     },
     [requirePermission, addToast]
+  );
+
+  const submitDealRating = useCallback(
+    (input: SubmitDealRatingInput) => {
+      if (!requirePermission('buyer:performance:view')) return;
+      const today = new Date().toISOString().slice(0, 10);
+
+      setSnapshot((prev) => {
+        const po = prev.purchaseOrders.find((p) => p.id === input.poId);
+        if (!po) return prev;
+
+        const delivery = prev.deliveries.find((d) => d.poId === po.id);
+        const overallRating = Number(
+          (
+            (input.deliveryRating +
+              input.qualityRating +
+              input.communicationRating +
+              input.pricingRating) /
+            4
+          ).toFixed(1)
+        );
+
+        const existing = prev.dealRatings.find((r) => r.poId === po.id);
+        const nextRating: DealRating = {
+          id: existing?.id || `RAT-${801 + prev.dealRatings.length}`,
+          poId: po.id,
+          poTitle: po.title,
+          vendorId: po.vendorId,
+          vendorName: po.vendorName,
+          dealValue: po.totalAmount,
+          completedDate: delivery?.deliveredDate || po.expectedDeliveryDate || today,
+          ratedDate: today,
+          ratedBy: user?.name || 'Buyer Lead',
+          overallRating,
+          deliveryRating: input.deliveryRating,
+          qualityRating: input.qualityRating,
+          communicationRating: input.communicationRating,
+          pricingRating: input.pricingRating,
+          wouldRehire: input.wouldRehire,
+          comment: input.comment.trim(),
+        };
+
+        const updatedRatings = existing
+          ? prev.dealRatings.map((r) => (r.poId === po.id ? nextRating : r))
+          : [nextRating, ...prev.dealRatings];
+
+        const vendorRatings = updatedRatings.filter((r) => r.vendorId === po.vendorId);
+        const avgDeliveryPct = Math.round(
+          (vendorRatings.reduce((sum, r) => sum + r.deliveryRating, 0) / vendorRatings.length) * 20
+        );
+        const avgQualityPct = Math.round(
+          (vendorRatings.reduce((sum, r) => sum + r.qualityRating, 0) / vendorRatings.length) * 20
+        );
+        const avgOverallPct = Math.round(
+          (vendorRatings.reduce((sum, r) => sum + r.overallRating, 0) / vendorRatings.length) * 20
+        );
+
+        const updatedVendors = prev.vendors.map((v) =>
+          v.id === po.vendorId
+            ? {
+                ...v,
+                onTimeRate: avgDeliveryPct,
+                qualityScore: avgQualityPct,
+                overallScore: avgOverallPct,
+              }
+            : v
+        );
+
+        return {
+          ...prev,
+          dealRatings: updatedRatings,
+          vendors: updatedVendors,
+        };
+      });
+
+      addToast({
+        type: 'success',
+        title: `Post-deal rating saved for ${input.poId}`,
+        description: 'Vendor performance scores and Performance Overview updated.',
+      });
+    },
+    [requirePermission, user?.name, addToast]
   );
 
   return (
@@ -701,15 +902,17 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         grns: snapshot.grns,
         invoices: snapshot.invoices,
         payments: snapshot.payments,
+        dealRatings: snapshot.dealRatings,
         toasts,
         login,
+        registerVendorAccount,
         hasPermission,
         switchDemoRole,
+        selectVendorWorkspace,
         logout,
         resetDemoData,
         addToast,
         dismissToast,
-        addVendor,
         updateVendor,
         deleteVendor,
         createPurchaseOrder,
@@ -719,6 +922,7 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         submitVendorInvoice,
         reviewInvoice,
         markPaymentPaid,
+        submitDealRating,
       }}
     >
       {children}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, Save } from 'lucide-react';
 import { StatusBadge } from '../../components/StatusBadge';
+import { Vendor } from '../../data/types';
 import { useProcurement } from '../../services/ProcurementContext';
 import { formatDate } from '../../utils/formatters';
 
@@ -18,6 +19,12 @@ export const VendorProfilePage: React.FC = () => {
   const [phone, setPhone] = useState(vendor?.phone || '');
   const [address, setAddress] = useState(vendor?.address || '');
   const [taxId, setTaxId] = useState(vendor?.taxId || '');
+  const [paymentTerms, setPaymentTerms] = useState<Vendor['paymentTerms']>(
+    vendor?.paymentTerms || 'Net 30'
+  );
+  const [bankAccountMasked, setBankAccountMasked] = useState(
+    vendor?.bankAccountMasked || ''
+  );
 
   useEffect(() => {
     if (vendor) {
@@ -28,6 +35,8 @@ export const VendorProfilePage: React.FC = () => {
       setPhone(vendor.phone);
       setAddress(vendor.address);
       setTaxId(vendor.taxId);
+      setPaymentTerms(vendor.paymentTerms);
+      setBankAccountMasked(vendor.bankAccountMasked);
     }
   }, [vendor]);
 
@@ -41,6 +50,8 @@ export const VendorProfilePage: React.FC = () => {
       phone: phone.trim(),
       address: address.trim(),
       taxId: taxId.trim() || 'Pending EIN',
+      paymentTerms,
+      bankAccountMasked: bankAccountMasked.trim() || '•••• 0000 (Pending Setup)',
     });
   };
 
@@ -67,7 +78,7 @@ export const VendorProfilePage: React.FC = () => {
               <span>No directory record found yet</span>
             </div>
             <p>
-              Save your contact and company details on the right to publish your vendor profile directly into the Buyer&apos;s Vendor Directory.
+              Save your contact and company details on the right to publish your vendor profile automatically into the Buyer&apos;s Vendor Management portal.
             </p>
           </div>
         ) : null}
@@ -82,7 +93,7 @@ export const VendorProfilePage: React.FC = () => {
           <div className="flex justify-between gap-4 py-1 border-b border-slate-100">
             <dt className="text-slate-500">Contracted Terms</dt>
             <dd className="font-mono font-medium text-slate-900">
-              {vendor?.paymentTerms || 'Net 30'}
+              {vendor?.paymentTerms || paymentTerms}
             </dd>
           </div>
           <div className="flex justify-between gap-4 py-1 border-b border-slate-100">
@@ -109,7 +120,7 @@ export const VendorProfilePage: React.FC = () => {
             Contact &amp; Remittance Details
           </h3>
           <p className="text-xs text-slate-500">
-            Updates sync immediately with the Buyer&apos;s Vendor Directory.
+            Updates sync automatically with the Buyer&apos;s Vendor Management portal.
           </p>
         </div>
 
@@ -181,6 +192,29 @@ export const VendorProfilePage: React.FC = () => {
               value={taxId}
               onChange={(e) => setTaxId(e.target.value)}
               placeholder="XX-XXXXXXX"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Terms</label>
+            <select
+              value={paymentTerms}
+              onChange={(e) => setPaymentTerms(e.target.value as Vendor['paymentTerms'])}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+            >
+              <option value="Net 15">Net 15</option>
+              <option value="Net 30">Net 30</option>
+              <option value="Net 45">Net 45</option>
+              <option value="Net 60">Net 60</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Remittance Account</label>
+            <input
+              type="text"
+              value={bankAccountMasked}
+              onChange={(e) => setBankAccountMasked(e.target.value)}
+              placeholder="•••• 5501 (Commercial Checking)"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:border-blue-600 focus:outline-none"
             />
           </div>

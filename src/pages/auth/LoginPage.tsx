@@ -14,8 +14,9 @@ import {
 import { MEDIA_ASSETS } from '../../assets/media';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Modal } from '../../components/Modal';
+import { Vendor } from '../../data/types';
 import { UserRole } from '../../data/types';
-import { DEMO_CREDENTIALS } from '../../services/procurementService';
+import { DEMO_CREDENTIALS, VENDOR_DEMO_ACCOUNTS } from '../../services/procurementService';
 import { useProcurement } from '../../services/ProcurementContext';
 
 interface LocationState {
@@ -24,7 +25,7 @@ interface LocationState {
 }
 
 export const LoginPage: React.FC = () => {
-  const { login, addToast } = useProcurement();
+  const { login, registerVendorAccount, addToast } = useProcurement();
   const navigate = useNavigate();
   const location = useLocation();
   const state = (location.state as LocationState | null) || null;
@@ -42,10 +43,31 @@ export const LoginPage: React.FC = () => {
   const [resetEmail, setResetEmail] = useState('');
   const [imageFailed, setImageFailed] = useState(false);
 
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [regError, setRegError] = useState('');
+  const [regForm, setRegForm] = useState({
+    companyName: '',
+    category: 'Logistics & Freight',
+    contactName: '',
+    email: '',
+    phone: '',
+    address: '',
+    taxId: '',
+    paymentTerms: 'Net 30' as Vendor['paymentTerms'],
+    password: '',
+  });
+
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
     setEmail(DEMO_CREDENTIALS[nextRole].email);
     setPassword(DEMO_CREDENTIALS[nextRole].password);
+    setError('');
+  };
+
+  const handleSelectDemoAccount = (nextRole: UserRole, demoEmail: string, demoPassword: string) => {
+    setRole(nextRole);
+    setEmail(demoEmail);
+    setPassword(demoPassword);
     setError('');
   };
 
@@ -87,6 +109,22 @@ export const LoginPage: React.FC = () => {
     });
     setForgotOpen(false);
     setResetEmail('');
+  };
+
+  const handleVendorRegister = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError('');
+    if (regForm.password.trim().length < 6) {
+      setRegError('Password must be at least 6 characters.');
+      return;
+    }
+    const res = registerVendorAccount(regForm);
+    if (!res.success) {
+      setRegError(res.error);
+      return;
+    }
+    setRegisterOpen(false);
+    navigate('/vendor/overview', { replace: true });
   };
 
   return (
@@ -326,18 +364,47 @@ export const LoginPage: React.FC = () => {
               <span>Authorize &amp; Sign In ({role === 'buyer' ? 'Buyer' : 'Vendor'})</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
+
+            {role === 'vendor' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegError('');
+                  setRegisterOpen(true);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-purple-200 bg-purple-50/70 px-4 py-2 text-xs font-semibold text-purple-700 transition-colors hover:bg-purple-100"
+              >
+                <Store className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>New Supplier? Register Vendor Account</span>
+              </button>
+            )}
           </form>
 
           {/* Authorized Demo Credentials Card */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
-            <p className="text-xs font-semibold text-slate-800">
-              Authorized Demo Accounts
-            </p>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-800">
+                Authorized Demo Accounts
+              </p>
+              <span className="text-[11px] font-medium text-slate-500">
+                1 Buyer · {VENDOR_DEMO_ACCOUNTS.length} Vendors
+              </span>
+            </div>
             <div className="grid grid-cols-1 gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => handleRoleChange('buyer')}
-                className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-blue-300"
+                onClick={() =>
+                  handleSelectDemoAccount(
+                    'buyer',
+                    DEMO_CREDENTIALS.buyer.email,
+                    DEMO_CREDENTIALS.buyer.password
+                  )
+                }
+                className={`flex items-center justify-between rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-blue-300 ${
+                  role === 'buyer' && email === DEMO_CREDENTIALS.buyer.email
+                    ? 'border-blue-500 ring-1 ring-blue-500'
+                    : 'border-slate-200'
+                }`}
               >
                 <div>
                   <p className="font-semibold text-slate-900">Buyer Portal</p>
@@ -350,21 +417,45 @@ export const LoginPage: React.FC = () => {
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => handleRoleChange('vendor')}
-                className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-purple-300"
-              >
-                <div>
-                  <p className="font-semibold text-slate-900">Vendor Portal</p>
-                  <p className="font-mono text-[11px] text-slate-500">
-                    {DEMO_CREDENTIALS.vendor.email}
-                  </p>
+              <div className="pt-1">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Vendor Portal Accounts
+                </p>
+                <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">
+                  {VENDOR_DEMO_ACCOUNTS.map((vendor) => {
+                    const isSelected = role === 'vendor' && email === vendor.email;
+                    return (
+                      <button
+                        key={vendor.vendorId}
+                        type="button"
+                        onClick={() =>
+                          handleSelectDemoAccount('vendor', vendor.email, vendor.password)
+                        }
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-purple-300 ${
+                          isSelected
+                            ? 'border-purple-500 ring-1 ring-purple-500'
+                            : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-900">
+                            {vendor.organization}{' '}
+                            <span className="font-mono text-[10px] font-normal text-slate-400">
+                              ({vendor.vendorId})
+                            </span>
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-slate-500">
+                            {vendor.email}
+                          </p>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] font-medium text-purple-600">
+                          {vendor.password}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <span className="font-mono text-[11px] font-medium text-purple-600">
-                  {DEMO_CREDENTIALS.vendor.password}
-                </span>
-              </button>
+              </div>
             </div>
           </div>
         </div>
@@ -406,6 +497,145 @@ export const LoginPage: React.FC = () => {
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
             >
               Send Reset Link
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {/* Vendor Self-Registration Modal */}
+      <Modal
+        open={registerOpen}
+        onClose={() => setRegisterOpen(false)}
+        title="Register New Vendor Account"
+        subtitle="Create a supplier profile to receive Purchase Orders and manage deliveries & invoices. Buyers can review and approve your profile in Vendor Management."
+        size="lg"
+      >
+        <form onSubmit={handleVendorRegister} className="space-y-4">
+          {regError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{regError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Company Name</label>
+              <input
+                type="text"
+                required
+                value={regForm.companyName}
+                onChange={(e) => setRegForm({ ...regForm, companyName: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Supply Category</label>
+              <select
+                value={regForm.category}
+                onChange={(e) => setRegForm({ ...regForm, category: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              >
+                <option>Logistics &amp; Freight</option>
+                <option>IT &amp; Cloud Services</option>
+                <option>Hardware &amp; Equipment</option>
+                <option>Facilities Management</option>
+                <option>Workplace &amp; Supplies</option>
+                <option>Packaging &amp; Supply</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Primary Contact Name</label>
+              <input
+                type="text"
+                required
+                value={regForm.contactName}
+                onChange={(e) => setRegForm({ ...regForm, contactName: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Corporate Email</label>
+              <input
+                type="email"
+                required
+                value={regForm.email}
+                onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+              <input
+                type="text"
+                required
+                value={regForm.phone}
+                onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Tax ID / EIN</label>
+              <input
+                type="text"
+                required
+                value={regForm.taxId}
+                onChange={(e) => setRegForm({ ...regForm, taxId: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:border-purple-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Preferred Payment Terms</label>
+              <select
+                value={regForm.paymentTerms}
+                onChange={(e) =>
+                  setRegForm({ ...regForm, paymentTerms: e.target.value as Vendor['paymentTerms'] })
+                }
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              >
+                <option value="Net 15">Net 15</option>
+                <option value="Net 30">Net 30</option>
+                <option value="Net 45">Net 45</option>
+                <option value="Net 60">Net 60</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Account Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={regForm.password}
+                onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                placeholder="Min. 6 characters"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Dispatch Address</label>
+            <input
+              type="text"
+              required
+              value={regForm.address}
+              onChange={(e) => setRegForm({ ...regForm, address: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-purple-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setRegisterOpen(false)}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-2 text-sm font-semibold text-white hover:from-blue-700 hover:to-purple-700"
+            >
+              Register &amp; Enter Vendor Portal
             </button>
           </div>
         </form>

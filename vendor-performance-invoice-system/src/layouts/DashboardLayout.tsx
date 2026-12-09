@@ -16,7 +16,6 @@ import {
   Menu,
   MessageSquareCode,
   PackageCheck,
-  RotateCcw,
   Scale,
   ShoppingCart,
   Truck,
@@ -60,7 +59,7 @@ const VENDOR_NAV: NavItem[] = [
 ];
 
 export const DashboardLayout: React.FC<{ role: UserRole }> = ({ role }) => {
-  const { user, switchDemoRole, logout, resetDemoData } = useProcurement();
+  const { user, vendors, switchDemoRole, selectVendorWorkspace, logout } = useProcurement();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -123,6 +122,28 @@ export const DashboardLayout: React.FC<{ role: UserRole }> = ({ role }) => {
       </nav>
 
       <div className="border-t border-slate-800/90 p-4 space-y-2">
+        {role === 'vendor' && vendors.length > 1 && (
+          <div className="pb-1">
+            <label
+              htmlFor="active-vendor-select"
+              className="block px-1 pb-1 text-[11px] font-medium text-slate-400"
+            >
+              Active Vendor Account
+            </label>
+            <select
+              id="active-vendor-select"
+              value={user?.vendorId || vendors[0]?.id || ''}
+              onChange={(e) => selectVendorWorkspace(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-blue-500 focus:outline-none"
+            >
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.id} · {v.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <button
           type="button"
           onClick={handleRoleSwitch}
@@ -186,17 +207,7 @@ export const DashboardLayout: React.FC<{ role: UserRole }> = ({ role }) => {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={resetDemoData}
-              title="Clear all entered workspace data"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Clear Workspace Data</span>
-            </button>
-
-            <div className="flex items-center gap-2.5 border-l border-slate-200 pl-3">
+            <div className="flex items-center gap-2.5">
               <img
                 src={user?.avatar}
                 alt={user?.name || 'User portrait'}

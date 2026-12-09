@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Building2,
+  CheckCircle2,
   CreditCard,
   FileWarning,
   ShoppingCart,
@@ -25,7 +26,7 @@ import { useProcurement } from '../../services/ProcurementContext';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 
 export const BuyerOverviewPage: React.FC = () => {
-  const { vendors, purchaseOrders, deliveries, invoices, payments } = useProcurement();
+  const { vendors, purchaseOrders, deliveries, invoices, payments, updateVendor } = useProcurement();
   const navigate = useNavigate();
 
   const totalVendors = vendors.length;
@@ -335,6 +336,90 @@ export const BuyerOverviewPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      {/* Registered Vendors & Pending Approvals */}
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Registered Vendors &amp; Approvals
+            </h2>
+            <p className="text-xs text-slate-500">
+              Suppliers registered through the Vendor Portal automatically appear here for management
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/buyer/vendors')}
+            className="text-xs font-semibold text-blue-600 hover:text-blue-700"
+          >
+            Manage All Vendors
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                <th className="px-5 py-3">Vendor</th>
+                <th className="px-5 py-3">Primary Contact</th>
+                <th className="px-5 py-3">Category &amp; Terms</th>
+                <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {vendors.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-xs text-slate-500">
+                    No vendors registered yet. Registered vendor profiles will appear here automatically.
+                  </td>
+                </tr>
+              ) : (
+                vendors.map((v) => (
+                  <tr key={v.id} className="hover:bg-slate-50">
+                    <td className="px-5 py-3">
+                      <p className="font-semibold text-slate-900">{v.name}</p>
+                      <p className="font-mono text-xs text-slate-500">{v.id}</p>
+                    </td>
+                    <td className="px-5 py-3">
+                      <p className="text-slate-800">{v.contactName}</p>
+                      <p className="text-xs text-slate-500">{v.email}</p>
+                    </td>
+                    <td className="px-5 py-3 text-xs text-slate-600">
+                      <p>{v.category}</p>
+                      <p className="font-mono text-slate-500">{v.paymentTerms}</p>
+                    </td>
+                    <td className="px-5 py-3">
+                      <StatusBadge status={v.status} />
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      {v.status === 'Under Review' ? (
+                        <button
+                          type="button"
+                          onClick={() => updateVendor(v.id, { status: 'Active' })}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Approve</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => navigate('/buyer/vendors')}
+                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Manage
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Edit2, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, Edit2, Trash2 } from 'lucide-react';
 import { DataTable, TableColumn } from '../../components/DataTable';
 import { ConfirmDialog, Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -40,7 +40,7 @@ const EMPTY_FORM: VendorFormState = {
 };
 
 export const VendorManagementPage: React.FC = () => {
-  const { vendors, addVendor, updateVendor, deleteVendor } = useProcurement();
+  const { vendors, updateVendor, deleteVendor } = useProcurement();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
@@ -62,12 +62,6 @@ export const VendorManagementPage: React.FC = () => {
       return matchesStatus && matchesSearch;
     });
   }, [vendors, search, statusFilter]);
-
-  const openAddModal = () => {
-    setEditingVendor(null);
-    setForm(EMPTY_FORM);
-    setModalOpen(true);
-  };
 
   const openEditModal = (vendor: Vendor) => {
     setEditingVendor(vendor);
@@ -91,15 +85,11 @@ export const VendorManagementPage: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingVendor) return;
     const overallScore = Math.round(
       (Number(form.onTimeRate) + Number(form.qualityScore) + Number(form.invoiceAccuracy)) / 3
     );
-
-    if (editingVendor) {
-      updateVendor(editingVendor.id, { ...form, overallScore });
-    } else {
-      addVendor({ ...form, overallScore });
-    }
+    updateVendor(editingVendor.id, { ...form, overallScore });
     setModalOpen(false);
   };
 
@@ -161,7 +151,17 @@ export const VendorManagementPage: React.FC = () => {
       header: 'Actions',
       align: 'right',
       render: (v) => (
-        <div className="inline-flex items-center gap-1">
+        <div className="inline-flex items-center gap-1.5">
+          {v.status === 'Under Review' && (
+            <button
+              type="button"
+              onClick={() => updateVendor(v.id, { status: 'Active' })}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>Approve</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => openEditModal(v)}
@@ -195,16 +195,8 @@ export const VendorManagementPage: React.FC = () => {
         filterOptions={['All', 'Active', 'Under Review', 'Suspended']}
         activeFilter={statusFilter}
         onFilterChange={setStatusFilter}
-        rightActions={
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add Vendor</span>
-          </button>
-        }
+        emptyTitle="No registered vendors found"
+        emptyDescription="Vendors appear here once they register via the Vendor Portal. You can review, approve, update, or remove supplier accounts here."
         emptyAction={
           <button
             type="button"
@@ -219,12 +211,12 @@ export const VendorManagementPage: React.FC = () => {
         }
       />
 
-      {/* Add / Edit Vendor Modal */}
+      {/* Manage / Edit Existing Vendor Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingVendor ? `Edit Vendor · ${editingVendor.id}` : 'Onboard New Vendor'}
-        subtitle="Maintain supplier compliance details, payment terms, and standing."
+        title={editingVendor ? `Manage Vendor · ${editingVendor.id}` : 'Manage Vendor'}
+        subtitle="Update supplier approval status, payment terms, and contact details."
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -345,7 +337,7 @@ export const VendorManagementPage: React.FC = () => {
               type="submit"
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
             >
-              {editingVendor ? 'Save Vendor Changes' : 'Create Vendor Record'}
+              Save Vendor Changes
             </button>
           </div>
         </form>

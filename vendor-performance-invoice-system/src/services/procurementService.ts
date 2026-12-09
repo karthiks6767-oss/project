@@ -1,5 +1,6 @@
 import { MEDIA_ASSETS } from '../assets/media';
 import {
+  INITIAL_DEAL_RATINGS,
   INITIAL_DELIVERIES,
   INITIAL_GRNS,
   INITIAL_INVOICES,
@@ -9,6 +10,7 @@ import {
 } from '../data/sampleData';
 import {
   AuthUser,
+  DealRating,
   DeliveryRecord,
   GoodsReceipt,
   Invoice,
@@ -26,6 +28,7 @@ export interface ProcurementSnapshot {
   grns: GoodsReceipt[];
   invoices: Invoice[];
   payments: PaymentRecord[];
+  dealRatings: DealRating[];
 }
 
 interface AuthorizedAccount {
@@ -35,8 +38,10 @@ interface AuthorizedAccount {
 
 const STORAGE_KEY = 'vpims_enterprise_store_v2';
 const LEGACY_STORAGE_KEY = 'vpims_enterprise_store_v1';
+const VENDOR_SEED_FLAG_KEY = 'vpims_synthetic_vendors_seeded_v1';
 const AUTH_STORAGE_KEY = 'vpims_auth_session_v1';
 const VENDOR_PROFILES_STORAGE_KEY = 'vpims_vendor_profiles_v1';
+const VENDOR_ACCOUNTS_STORAGE_KEY = 'vpims_registered_vendor_accounts_v1';
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 export const BUYER_PERMISSIONS: Permission[] = [
@@ -104,7 +109,87 @@ export const AUTHORIZED_ACCOUNTS: AuthorizedAccount[] = [
       permissions: VENDOR_PERMISSIONS,
     },
   },
+  {
+    password: 'Vendor@2026',
+    user: {
+      id: 'USR-VENDOR-102',
+      name: 'Elena Rostova',
+      email: 'elena.rostova@vertexhw.com',
+      role: 'vendor',
+      title: 'Key Account Lead',
+      organization: 'Vertex Hardware Systems',
+      avatar: MEDIA_ASSETS.vendorAvatar,
+      vendorId: 'VND-102',
+      permissions: VENDOR_PERMISSIONS,
+    },
+  },
+  {
+    password: 'Vendor@2026',
+    user: {
+      id: 'USR-VENDOR-103',
+      name: 'David Patel',
+      email: 'david.patel@nimbuscloud.io',
+      role: 'vendor',
+      title: 'Cloud Partner Director',
+      organization: 'Nimbus Cloud Infrastructure',
+      avatar: MEDIA_ASSETS.vendorAvatar,
+      vendorId: 'VND-103',
+      permissions: VENDOR_PERMISSIONS,
+    },
+  },
+  {
+    password: 'Vendor@2026',
+    user: {
+      id: 'USR-VENDOR-104',
+      name: 'Hannah Brooks',
+      email: 'hannah.brooks@kestrelpack.com',
+      role: 'vendor',
+      title: 'Supply Operations Lead',
+      organization: 'Kestrel Packaging & Supply',
+      avatar: MEDIA_ASSETS.vendorAvatar,
+      vendorId: 'VND-104',
+      permissions: VENDOR_PERMISSIONS,
+    },
+  },
+  {
+    password: 'Vendor@2026',
+    user: {
+      id: 'USR-VENDOR-105',
+      name: 'Omar Al-Mansoor',
+      email: 'omar@aegisfacilities.com',
+      role: 'vendor',
+      title: 'Regional Operations Director',
+      organization: 'Aegis Facilities Group',
+      avatar: MEDIA_ASSETS.vendorAvatar,
+      vendorId: 'VND-105',
+      permissions: VENDOR_PERMISSIONS,
+    },
+  },
+  {
+    password: 'Vendor@2026',
+    user: {
+      id: 'USR-VENDOR-106',
+      name: 'Sofia Alvarez',
+      email: 'sofia.alvarez@brightlineco.com',
+      role: 'vendor',
+      title: 'Enterprise Accounts Manager',
+      organization: 'BrightLine Workplace Co.',
+      avatar: MEDIA_ASSETS.vendorAvatar,
+      vendorId: 'VND-106',
+      permissions: VENDOR_PERMISSIONS,
+    },
+  },
 ];
+
+export const VENDOR_DEMO_ACCOUNTS = AUTHORIZED_ACCOUNTS.filter(
+  (entry) => entry.user.role === 'vendor'
+).map((entry) => ({
+  vendorId: entry.user.vendorId || '',
+  organization: entry.user.organization,
+  name: entry.user.name,
+  email: entry.user.email,
+  password: entry.password,
+}));
 
 export const DEMO_CREDENTIALS: Record<UserRole, { email: string; password: string }> = {
   buyer: {
@@ -135,13 +220,69 @@ export type AuthResult =
   | { success: true; user: AuthUser }
   | { success: false; error: string };
 
+function loadRegisteredVendorAccounts(): AuthorizedAccount[] {
+  try {
+    const raw = localStorage.getItem(VENDOR_ACCOUNTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as AuthorizedAccount[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function registerVendorAccountRecord(params: {
+  vendorId: string;
+  companyName: string;
+  contactName: string;
+  email: string;
+  password: string;
+}): AuthResult {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const existingAll = [...AUTHORIZED_ACCOUNTS, ...loadRegisteredVendorAccounts()];
+  if (existingAll.some((a) => a.user.email.toLowerCase() === normalizedEmail)) {
+    return {
+      success: false,
+      error: 'An account with this email address already exists. Please sign in instead.',
+    };
+  }
+
+  const newAccount: AuthorizedAccount = {
+    password: params.password,
+    user: {
+      id: `USR-VENDOR-${params.vendorId.replace('VND-', '')}`,
+      name: params.contactName.trim(),
+      email: normalizedEmail,
+      role: 'vendor',
+      title: 'Vendor Account Representative',
+      organization: params.companyName.trim(),
+      avatar: MEDIA_ASSETS.vendorAvatar,
+      vendorId: params.vendorId,
+      permissions: VENDOR_PERMISSIONS,
+    },
+  };
+
+  try {
+    const prev = loadRegisteredVendorAccounts();
+    localStorage.setItem(VENDOR_ACCOUNTS_STORAGE_KEY, JSON.stringify([...prev, newAccount]));
+  } catch {
+    // Ignore storage errors
+  }
+
+  return {
+    success: true,
+    user: createSessionUser(newAccount.user),
+  };
+}
+
 export function authenticateUser(
   selectedRole: UserRole,
   email: string,
   password: string
 ): AuthResult {
   const normalizedEmail = email.trim().toLowerCase();
-  const account = AUTHORIZED_ACCOUNTS.find(
+  const allAccounts = [...AUTHORIZED_ACCOUNTS, ...loadRegisteredVendorAccounts()];
+  const account = allAccounts.find(
     (entry) => entry.user.email.toLowerCase() === normalizedEmail
   );
 
@@ -189,6 +330,7 @@ export function getInitialSnapshot(): ProcurementSnapshot {
     grns: structuredClone(INITIAL_GRNS),
     invoices: structuredClone(INITIAL_INVOICES),
     payments: structuredClone(INITIAL_PAYMENTS),
+    dealRatings: structuredClone(INITIAL_DEAL_RATINGS),
   };
 }
 
@@ -196,12 +338,43 @@ export function loadSnapshot(): ProcurementSnapshot {
   try {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return getInitialSnapshot();
-    const parsed = JSON.parse(raw) as ProcurementSnapshot;
-    if (!parsed.vendors || !parsed.purchaseOrders) {
+    const alreadySeeded = localStorage.getItem(VENDOR_SEED_FLAG_KEY) === '1';
+
+    if (!raw) {
+      localStorage.setItem(VENDOR_SEED_FLAG_KEY, '1');
       return getInitialSnapshot();
     }
-    return parsed;
+
+    const parsed = JSON.parse(raw) as Partial<ProcurementSnapshot>;
+    if (!parsed.vendors || !parsed.purchaseOrders) {
+      localStorage.setItem(VENDOR_SEED_FLAG_KEY, '1');
+      return getInitialSnapshot();
+    }
+
+    let vendors = parsed.vendors ?? [];
+    if (!alreadySeeded) {
+      const existingEmails = new Set(vendors.map((v) => v.email.toLowerCase()));
+      const existingIds = new Set(vendors.map((v) => v.id));
+      const additions = structuredClone(INITIAL_VENDORS).filter(
+        (seed) =>
+          !existingIds.has(seed.id) &&
+          !existingEmails.has(seed.email.toLowerCase())
+      );
+      vendors = [...vendors, ...additions];
+      localStorage.setItem(VENDOR_SEED_FLAG_KEY, '1');
+    }
+
+    const hydrated: ProcurementSnapshot = {
+      vendors,
+      purchaseOrders: parsed.purchaseOrders ?? [],
+      deliveries: parsed.deliveries ?? [],
+      grns: parsed.grns ?? [],
+      invoices: parsed.invoices ?? [],
+      payments: parsed.payments ?? [],
+      dealRatings: parsed.dealRatings ?? [],
+    };
+    saveSnapshot(hydrated);
+    return hydrated;
   } catch {
     return getInitialSnapshot();
   }

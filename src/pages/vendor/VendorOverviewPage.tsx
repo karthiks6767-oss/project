@@ -26,7 +26,7 @@ import { useProcurement } from '../../services/ProcurementContext';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 
 export const VendorOverviewPage: React.FC = () => {
-  const { user, vendors, purchaseOrders, deliveries, invoices, payments } = useProcurement();
+  const { user, vendors, purchaseOrders, deliveries, invoices, payments, dealRatings } = useProcurement();
   const navigate = useNavigate();
 
   const vendorId = user?.vendorId || 'VND-101';
@@ -35,6 +35,11 @@ export const VendorOverviewPage: React.FC = () => {
   const myDeliveries = deliveries.filter((d) => d.vendorId === vendorId);
   const myInvoices = invoices.filter((i) => i.vendorId === vendorId);
   const myPayments = payments.filter((p) => p.vendorId === vendorId);
+  const myRatings = dealRatings.filter((r) => r.vendorId === vendorId);
+  const avgStarRating =
+    myRatings.length > 0
+      ? myRatings.reduce((s, r) => s + r.overallRating, 0) / myRatings.length
+      : 0;
 
   const newOrders = myPOs.filter((po) => po.status === 'Pending Response').length;
   const ordersAwaitingResponse = newOrders;
@@ -117,9 +122,11 @@ export const VendorOverviewPage: React.FC = () => {
           title="Current Performance Score"
           value={`${performanceScore}/100`}
           subtitle={
-            myVendor
-              ? `${myVendor.onTimeRate}% On-Time · ${myVendor.qualityScore}% QA`
-              : 'No performance records yet'
+            myRatings.length > 0
+              ? `★ ${avgStarRating.toFixed(1)}/5 across ${myRatings.length} deal${myRatings.length === 1 ? '' : 's'}`
+              : myVendor
+                ? `${myVendor.onTimeRate}% On-Time · ${myVendor.qualityScore}% QA`
+                : 'No performance records yet'
           }
           icon={Award}
           accent="emerald"

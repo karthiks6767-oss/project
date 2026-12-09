@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowRight,
   Building2,
   Eye,
@@ -14,16 +15,25 @@ import { MEDIA_ASSETS } from '../../assets/media';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Modal } from '../../components/Modal';
 import { UserRole } from '../../data/types';
-import { DEMO_USERS } from '../../services/procurementService';
+import { DEMO_CREDENTIALS } from '../../services/procurementService';
 import { useProcurement } from '../../services/ProcurementContext';
+
+interface LocationState {
+  from?: string;
+  authRequired?: boolean;
+}
 
 export const LoginPage: React.FC = () => {
   const { login, addToast } = useProcurement();
   const navigate = useNavigate();
+  const location = useLocation();
+  const state = (location.state as LocationState | null) || null;
 
-  const [role, setRole] = useState<UserRole>('buyer');
-  const [email, setEmail] = useState<string>(DEMO_USERS.buyer.email);
-  const [password, setPassword] = useState<string>('Enterprise@2026');
+  const initialRole: UserRole = state?.from?.startsWith('/vendor') ? 'vendor' : 'buyer';
+
+  const [role, setRole] = useState<UserRole>(initialRole);
+  const [email, setEmail] = useState<string>(DEMO_CREDENTIALS[initialRole].email);
+  const [password, setPassword] = useState<string>(DEMO_CREDENTIALS[initialRole].password);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
@@ -34,12 +44,15 @@ export const LoginPage: React.FC = () => {
 
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
-    setEmail(DEMO_USERS[nextRole].email);
+    setEmail(DEMO_CREDENTIALS[nextRole].email);
+    setPassword(DEMO_CREDENTIALS[nextRole].password);
     setError('');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+
     if (!email.trim() || !email.includes('@')) {
       setError('Please enter a valid corporate email address.');
       return;
@@ -48,8 +61,20 @@ export const LoginPage: React.FC = () => {
       setError('Password must be at least 6 characters.');
       return;
     }
-    login(role, email, rememberMe);
-    navigate(role === 'buyer' ? '/buyer/overview' : '/vendor/overview');
+
+    const result = login(role, email, password, rememberMe);
+    if (!result.success) {
+      setError(result.error);
+      return;
+    }
+
+    const targetDefault = role === 'buyer' ? '/buyer/overview' : '/vendor/overview';
+    const canRestorePath =
+      state?.from &&
+      ((role === 'buyer' && state.from.startsWith('/buyer')) ||
+        (role === 'vendor' && state.from.startsWith('/vendor')));
+
+    navigate(canRestorePath ? state.from! : targetDefault, { replace: true });
   };
 
   const handleForgotSubmit = (e: React.FormEvent) => {
@@ -113,8 +138,8 @@ export const LoginPage: React.FC = () => {
               <p className="mt-1 text-xs text-slate-400">3-Way Match Accuracy</p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-              <p className="font-display text-xl font-bold text-blue-400 tabular-nums">4.2x</p>
-              <p className="mt-1 text-xs text-slate-400">Faster AP Settlement</p>
+              <p className="font-display text-xl font-bold text-blue-400 tabular-nums">RBAC</p>
+              <p className="mt-1 text-xs text-slate-400">Role-Protected Portals</p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
               <p className="font-display text-xl font-bold text-purple-400 tabular-nums">Real-Time</p>
@@ -125,13 +150,13 @@ export const LoginPage: React.FC = () => {
 
         <div className="flex items-center justify-between text-xs text-slate-400">
           <span>Veridian Global Procurement Suite</span>
-          <span>SOC 2 Type II · Enterprise Edition</span>
+          <span>SOC 2 Type II · Role-Authorized Access</span>
         </div>
       </div>
 
       {/* Right Authentication Form */}
       <div className="flex min-h-screen items-center justify-center bg-white px-4 py-10 sm:px-8 lg:col-span-6 xl:col-span-5">
-        <div className="w-full max-w-md space-y-7">
+        <div className="w-full max-w-md space-y-6">
           <div className="lg:hidden">
             <BrandLogo variant="dark" />
           </div>
@@ -141,14 +166,23 @@ export const LoginPage: React.FC = () => {
               Sign in to your workspace
             </h2>
             <p className="mt-1.5 text-sm text-slate-500">
-              Select your portal role and verify credentials to continue.
+              Select your portal role and authenticate with authorized credentials.
             </p>
           </div>
+
+          {state?.authRequired && state.from && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                Protected page (<span className="font-mono">{state.from}</span>). Please sign in with an authorized account to continue.
+              </span>
+            </div>
+          )}
 
           {/* Role Selection */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-2">
-              Portal Role
+              Portal Authorization Role
             </label>
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -203,8 +237,12 @@ export const LoginPage: React.FC = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                {error}
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{error}</span>
               </div>
             )}
 
@@ -285,17 +323,49 @@ export const LoginPage: React.FC = () => {
               type="submit"
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:from-blue-700 hover:to-purple-700 focus-visible:outline-2 focus-visible:outline-blue-600"
             >
-              <span>Sign In to {role === 'buyer' ? 'Buyer Dashboard' : 'Vendor Portal'}</span>
+              <span>Authorize &amp; Sign In ({role === 'buyer' ? 'Buyer' : 'Vendor'})</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </form>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <p className="text-xs font-semibold text-slate-700">Demo Credentials Pre-loaded</p>
-            <p className="mt-1 text-xs text-slate-500">
-              Switch between <span className="font-medium text-slate-700">Buyer</span> and{' '}
-              <span className="font-medium text-slate-700">Vendor</span> above to preview each role&apos;s workspace with synchronized live data.
+          {/* Authorized Demo Credentials Card */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-800">
+              Authorized Demo Accounts
             </p>
+            <div className="grid grid-cols-1 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => handleRoleChange('buyer')}
+                className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-blue-300"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">Buyer Portal</p>
+                  <p className="font-mono text-[11px] text-slate-500">
+                    {DEMO_CREDENTIALS.buyer.email}
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] font-medium text-blue-600">
+                  {DEMO_CREDENTIALS.buyer.password}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleRoleChange('vendor')}
+                className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-purple-300"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">Vendor Portal</p>
+                  <p className="font-mono text-[11px] text-slate-500">
+                    {DEMO_CREDENTIALS.vendor.email}
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] font-medium text-purple-600">
+                  {DEMO_CREDENTIALS.vendor.password}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

@@ -1,5 +1,25 @@
 export type UserRole = 'buyer' | 'vendor';
 
+export type Permission =
+  | 'buyer:overview:view'
+  | 'buyer:vendors:manage'
+  | 'buyer:po:create'
+  | 'buyer:deliveries:view'
+  | 'buyer:grn:inspect'
+  | 'buyer:performance:view'
+  | 'buyer:invoices:review'
+  | 'buyer:payments:release'
+  | 'buyer:analytics:view'
+  | 'vendor:overview:view'
+  | 'vendor:profile:edit'
+  | 'vendor:po:view'
+  | 'vendor:po:respond'
+  | 'vendor:deliveries:update'
+  | 'vendor:invoices:submit'
+  | 'vendor:invoices:view'
+  | 'vendor:payments:view'
+  | 'vendor:performance:view';
+
 export interface AuthUser {
   id: string;
   name: string;
@@ -9,6 +29,9 @@ export interface AuthUser {
   organization: string;
   avatar: string;
   vendorId?: string;
+  permissions: Permission[];
+  token: string;
+  expiresAt: number;
 }
 
 export type VendorStatus = 'Active' | 'Under Review' | 'Suspended';
@@ -172,3 +195,42 @@ export interface ToastMessage {
   title: string;
   description?: string;
 }
+
+export interface PriorClientDelivery {
+  id: string;
+  clientCompany: string;
+  industry: string;
+  contractTitle: string;
+  deliveryDate: string;
+  contractValue: number;
+  onTimeDelivered: boolean;
+  daysVariance: number;
+  qualityRating: number;
+  outcome: 'Verified On-Time' | 'Minor Delay' | 'Quality Escalation';
+  clientFeedback: string;
+}
+
+export interface VendorBackgroundProfile {
+  vendorId: string;
+  vendorName: string;
+  category: string;
+  relationshipStage: 'Approved Partner' | 'Under Review' | 'Pre-Evaluation Candidate';
+  yearsInOperation: number;
+  certifications: string[];
+  riskTier: 'Low Risk' | 'Moderate Risk' | 'Elevated Risk';
+  priceCompetitivenessScore: number;
+  avgPriceVsMarket: string;
+  volumeDiscountTier: string;
+  paymentTerms: string;
+  onTimeRate: number;
+  qualityScore: number;
+  invoiceAccuracy: number;
+  overallScore: number;
+  avgLeadTimeDays: number;
+  defectRatePercent: number;
+  warrantyCoverage: string;
+  keyBenefits: string[];
+  tradeOffs: string[];
+  priorDeliveries: PriorClientDelivery[];
+}
+

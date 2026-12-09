@@ -111,23 +111,32 @@ export const ReportsAnalyticsPage: React.FC = () => {
           </h3>
           <p className="text-xs text-slate-500 mb-4">6-month invoiced and committed spend (USD)</p>
           <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={MONTHLY_PERFORMANCE_SERIES} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <YAxis
-                  tickFormatter={(val) => `$${Math.round(val / 1000)}k`}
-                  tick={{ fontSize: 12, fill: '#64748B' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  formatter={(val) => formatCurrency(Number(val ?? 0))}
-                  contentStyle={{ borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '12px' }}
-                />
-                <Bar dataKey="spend" name="Monthly Spend" fill="#2563EB" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {MONTHLY_PERFORMANCE_SERIES.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
+                <p className="text-sm font-medium text-slate-700">No monthly spend history yet</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Procurement spend volume will populate as purchase orders and invoices are processed.
+                </p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={MONTHLY_PERFORMANCE_SERIES} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    tickFormatter={(val) => `$${Math.round(val / 1000)}k`}
+                    tick={{ fontSize: 12, fill: '#64748B' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    formatter={(val) => formatCurrency(Number(val ?? 0))}
+                    contentStyle={{ borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '12px' }}
+                  />
+                  <Bar dataKey="spend" name="Monthly Spend" fill="#2563EB" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -136,36 +145,47 @@ export const ReportsAnalyticsPage: React.FC = () => {
             Spend by Procurement Category
           </h3>
           <p className="text-xs text-slate-500 mb-4">YTD supplier allocation</p>
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={pieData}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={52}
-                  outerRadius={84}
-                  paddingAngle={3}
-                >
-                  {pieData.map((_, index) => (
-                    <Cell key={index} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(val) => formatCurrency(Number(val ?? 0))} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-            {pieData.map((entry, idx) => (
-              <div key={entry.name} className="flex items-center gap-2 truncate">
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                  style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
-                />
-                <span className="truncate text-slate-600">{entry.name}</span>
+          {pieData.length === 0 ? (
+            <div className="flex h-56 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
+              <p className="text-sm font-medium text-slate-700">No category spend data yet</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Add vendors to visualize spend distribution by procurement category.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={52}
+                      outerRadius={84}
+                      paddingAngle={3}
+                    >
+                      {pieData.map((_, index) => (
+                        <Cell key={index} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val) => formatCurrency(Number(val ?? 0))} />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
-            ))}
-          </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                {pieData.map((entry, idx) => (
+                  <div key={entry.name} className="flex items-center gap-2 truncate">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                      style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
+                    />
+                    <span className="truncate text-slate-600">{entry.name}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import {
   Invoice,
   MatchStatus,
   PaymentRecord,
+  Permission,
   POItem,
   PurchaseOrder,
   ToastMessage,
@@ -15,8 +16,11 @@ import {
   Vendor,
 } from '../data/types';
 import {
+  authenticateUser,
+  AuthResult,
   clearSnapshotStorage,
   DEMO_USERS,
+  isSessionValid,
   loadSnapshot,
   loadStoredUser,
   ProcurementSnapshot,
@@ -53,6 +57,7 @@ interface LogGRNInput {
 
 interface ProcurementContextValue {
   user: AuthUser | null;
+  isAuthenticated: boolean;
   vendors: Vendor[];
   purchaseOrders: PurchaseOrder[];
   deliveries: DeliveryRecord[];
@@ -60,7 +65,8 @@ interface ProcurementContextValue {
   invoices: Invoice[];
   payments: PaymentRecord[];
   toasts: ToastMessage[];
-  login: (role: UserRole, email: string, remember: boolean) => void;
+  login: (role: UserRole, email: string, password: string, remember: boolean) => AuthResult;
+  hasPermission: (permission: Permission) => boolean;
   switchDemoRole: (role: UserRole) => void;
   logout: () => void;
   resetDemoData: () => void;
@@ -71,7 +77,7 @@ interface ProcurementContextValue {
   updateVendor: (id: string, updates: Partial<Vendor>) => void;
   deleteVendor: (id: string) => void;
   // Purchase Order actions
-  createPurchaseOrder: (input: CreatePOInput) => PurchaseOrder;
+  createPurchaseOrder: (input: CreatePOInput) => PurchaseOrder | null;
   respondToPurchaseOrder: (poId: string, decision: 'Accepted' | 'Rejected', note: string) => void;
   // Delivery actions
   updateDeliveryStatus: (
@@ -121,32 +127,77 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [dismissToast]
   );
 
+  // Periodically verify session expiration while app is open
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (user && !isSessionValid(user)) {
+        setUser(null);
+        saveStoredUser(null, false);
+        addToast({
+          type: 'error',
+          title: 'Session expired',
+          description: 'Please sign in again to access protected procurement pages.',
+        });
+      }
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [user, addToast]);
+
+  const hasPermission = useCallback(
+    (permission: Permission): boolean => {
+      if (!isSessionValid(user)) return false;
+      return user.permissions.includes(permission);
+    },
+    [user]
+  );
+
+  const requirePermission = useCallback(
+    (permission: Permission): boolean => {
+      if (!hasPermission(permission)) {
+        addToast({
+          type: 'error',
+          title: 'Action unauthorized',
+          description: 'Your active role does not have permission to perform this operation.',
+        });
+        return false;
+      }
+      return true;
+    },
+    [hasPermission, addToast]
+  );
+
   const login = useCallback(
-    (role: UserRole, email: string, remember: boolean) => {
-      const base = DEMO_USERS[role];
-      const nextUser: AuthUser = {
-        ...base,
-        email: email.trim() || base.email,
-      };
-      setUser(nextUser);
-      saveStoredUser(nextUser, remember);
+    (role: UserRole, email: string, password: string, remember: boolean): AuthResult => {
+      const result = authenticateUser(role, email, password);
+      if (!result.success) {
+        addToast({
+          type: 'error',
+          title: 'Authorization failed',
+          description: result.error,
+        });
+        return result;
+      }
+
+      setUser(result.user);
+      saveStoredUser(result.user, remember);
       addToast({
         type: 'success',
-        title: `Signed in as ${nextUser.name}`,
-        description: `${role === 'buyer' ? 'Buyer Procurement Workspace' : 'Vendor Partner Portal'} loaded.`,
+        title: `Authorized as ${result.user.name}`,
+        description: `${role === 'buyer' ? 'Buyer Procurement Workspace' : 'Vendor Partner Portal'} unlocked.`,
       });
+      return result;
     },
     [addToast]
   );
 
   const switchDemoRole = useCallback(
     (role: UserRole) => {
-      const nextUser = DEMO_USERS[role];
+      const nextUser = DEMO_USERS[role]();
       setUser(nextUser);
       saveStoredUser(nextUser, true);
       addToast({
         type: 'info',
-        title: `Switched to ${role === 'buyer' ? 'Buyer' : 'Vendor'} Portal`,
+        title: `Authorized as ${role === 'buyer' ? 'Buyer' : 'Vendor'}`,
         description: `Viewing as ${nextUser.name} (${nextUser.organization}).`,
       });
     },
@@ -159,7 +210,7 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
     addToast({
       type: 'info',
       title: 'Signed out',
-      description: 'Your session has been closed securely.',
+      description: 'Protected session token revoked and cleared.',
     });
   }, [addToast]);
 
@@ -168,14 +219,19 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setSnapshot(fresh);
     addToast({
       type: 'info',
-      title: 'Demo dataset restored',
-      description: 'All vendors, purchase orders, invoices, and payments reset to defaults.',
+      title: 'Workspace cleared',
+      description: 'All vendors, purchase orders, deliveries, invoices, and payments have been cleared.',
     });
   }, [addToast]);
 
   const addVendor = useCallback(
     (vendorData: Omit<Vendor, 'id' | 'joinedDate' | 'totalSpend'>) => {
-      const nextNum = 101 + snapshot.vendors.length + Math.floor(Math.random() * 10);
+      if (!requirePermission('buyer:vendors:manage')) return;
+      const existingMax = snapshot.vendors.reduce((max, v) => {
+        const parsed = Number.parseInt(v.id.replace('VND-', ''), 10);
+        return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
+      }, 100);
+      const nextNum = existingMax + 1;
       const newVendor: Vendor = {
         ...vendorData,
         id: `VND-${nextNum}`,
@@ -192,26 +248,59 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         description: `${newVendor.name} (${newVendor.id}) added to approved directory.`,
       });
     },
-    [snapshot.vendors.length, addToast]
+    [requirePermission, snapshot.vendors, addToast]
   );
 
   const updateVendor = useCallback(
     (id: string, updates: Partial<Vendor>) => {
-      setSnapshot((prev) => ({
-        ...prev,
-        vendors: prev.vendors.map((v) => (v.id === id ? { ...v, ...updates } : v)),
-      }));
+      if (!hasPermission('buyer:vendors:manage') && !hasPermission('vendor:profile:edit')) {
+        requirePermission('buyer:vendors:manage');
+        return;
+      }
+      setSnapshot((prev) => {
+        const exists = prev.vendors.some((v) => v.id === id);
+        if (exists) {
+          return {
+            ...prev,
+            vendors: prev.vendors.map((v) => (v.id === id ? { ...v, ...updates } : v)),
+          };
+        }
+        const created: Vendor = {
+          id,
+          name: updates.name || 'Vendor Partner',
+          category: updates.category || 'Logistics & Freight',
+          contactName: updates.contactName || '',
+          email: updates.email || '',
+          phone: updates.phone || '',
+          address: updates.address || '',
+          taxId: updates.taxId || 'Pending EIN',
+          paymentTerms: updates.paymentTerms || 'Net 30',
+          bankAccountMasked: updates.bankAccountMasked || '•••• 0000 (Pending Setup)',
+          status: updates.status || 'Active',
+          onTimeRate: updates.onTimeRate ?? 0,
+          qualityScore: updates.qualityScore ?? 0,
+          invoiceAccuracy: updates.invoiceAccuracy ?? 0,
+          overallScore: updates.overallScore ?? 0,
+          totalSpend: updates.totalSpend ?? 0,
+          joinedDate: new Date().toISOString().slice(0, 10),
+        };
+        return {
+          ...prev,
+          vendors: [created, ...prev.vendors],
+        };
+      });
       addToast({
         type: 'success',
         title: 'Vendor profile updated',
         description: `Changes saved for ${updates.name || id}.`,
       });
     },
-    [addToast]
+    [hasPermission, requirePermission, addToast]
   );
 
   const deleteVendor = useCallback(
     (id: string) => {
+      if (!requirePermission('buyer:vendors:manage')) return;
       const target = snapshot.vendors.find((v) => v.id === id);
       setSnapshot((prev) => ({
         ...prev,
@@ -223,11 +312,12 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         description: `${target?.name || id} has been removed from active suppliers.`,
       });
     },
-    [snapshot.vendors, addToast]
+    [requirePermission, snapshot.vendors, addToast]
   );
 
   const createPurchaseOrder = useCallback(
-    (input: CreatePOInput): PurchaseOrder => {
+    (input: CreatePOInput): PurchaseOrder | null => {
+      if (!requirePermission('buyer:po:create')) return null;
       const vendor = snapshot.vendors.find((v) => v.id === input.vendorId);
       const totalAmount = input.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
       const nextId = `PO-2026-${409 + snapshot.purchaseOrders.length}`;
@@ -255,11 +345,12 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
       });
       return newPO;
     },
-    [snapshot.vendors, snapshot.purchaseOrders.length, addToast]
+    [requirePermission, snapshot.vendors, snapshot.purchaseOrders.length, addToast]
   );
 
   const respondToPurchaseOrder = useCallback(
     (poId: string, decision: 'Accepted' | 'Rejected', note: string) => {
+      if (!requirePermission('vendor:po:respond')) return;
       const today = new Date().toISOString().slice(0, 10);
       setSnapshot((prev) => {
         const po = prev.purchaseOrders.find((p) => p.id === poId);
@@ -314,7 +405,7 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
             : 'Rejection reason recorded and sent to Buyer.',
       });
     },
-    [addToast]
+    [requirePermission, addToast]
   );
 
   const updateDeliveryStatus = useCallback(
@@ -326,6 +417,7 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
       location: string,
       note: string
     ) => {
+      if (!requirePermission('vendor:deliveries:update')) return;
       const nowStamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
       const today = new Date().toISOString().slice(0, 10);
 
@@ -389,11 +481,12 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         description: `Status set to ${status} (${trackingNumber}).`,
       });
     },
-    [addToast]
+    [requirePermission, addToast]
   );
 
   const logGoodsReceipt = useCallback(
     (input: LogGRNInput) => {
+      if (!requirePermission('buyer:grn:inspect')) return;
       const today = new Date().toISOString().slice(0, 10);
       setSnapshot((prev) => {
         const po = prev.purchaseOrders.find((p) => p.id === input.poId);
@@ -451,11 +544,12 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         description: `Inspection marked as ${input.inspectionStatus}. 3-way match values synced.`,
       });
     },
-    [addToast]
+    [requirePermission, addToast]
   );
 
   const submitVendorInvoice = useCallback(
     (input: SubmitInvoiceInput) => {
+      if (!requirePermission('vendor:invoices:submit')) return;
       const today = new Date().toISOString().slice(0, 10);
       setSnapshot((prev) => {
         const po = prev.purchaseOrders.find((p) => p.id === input.poId);
@@ -502,11 +596,12 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         description: 'Sent to Buyer Accounts Payable for 3-way match verification.',
       });
     },
-    [addToast]
+    [requirePermission, addToast]
   );
 
   const reviewInvoice = useCallback(
     (invoiceId: string, decision: 'Approved' | 'Rejected', reason?: string) => {
+      if (!requirePermission('buyer:invoices:review')) return;
       setSnapshot((prev) => {
         const target = prev.invoices.find((i) => i.id === invoiceId);
         if (!target) return prev;
@@ -555,11 +650,12 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
             : 'Rejection feedback sent to vendor portal.',
       });
     },
-    [addToast]
+    [requirePermission, addToast]
   );
 
   const markPaymentPaid = useCallback(
     (paymentId: string, method: PaymentRecord['method'], referenceCode: string) => {
+      if (!requirePermission('buyer:payments:release')) return;
       const today = new Date().toISOString().slice(0, 10);
       setSnapshot((prev) => {
         const target = prev.payments.find((p) => p.id === paymentId);
@@ -591,13 +687,14 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         description: `Reference ${referenceCode} recorded. Invoice and PO marked complete.`,
       });
     },
-    [addToast]
+    [requirePermission, addToast]
   );
 
   return (
     <ProcurementContext.Provider
       value={{
         user,
+        isAuthenticated: isSessionValid(user),
         vendors: snapshot.vendors,
         purchaseOrders: snapshot.purchaseOrders,
         deliveries: snapshot.deliveries,
@@ -606,6 +703,7 @@ export const ProcurementProvider: React.FC<{ children: React.ReactNode }> = ({ c
         payments: snapshot.payments,
         toasts,
         login,
+        hasPermission,
         switchDemoRole,
         logout,
         resetDemoData,

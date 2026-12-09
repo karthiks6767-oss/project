@@ -156,17 +156,23 @@ export const GoodsReceiptPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Purchase Order</label>
-              <select
-                value={poId}
-                onChange={(e) => handlePOChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
-              >
-                {inspectablePOs.map((po) => (
-                  <option key={po.id} value={po.id}>
-                    {po.id} — {po.vendorName}
-                  </option>
-                ))}
-              </select>
+              {inspectablePOs.length === 0 ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  No accepted or delivered Purchase Orders available for inspection yet.
+                </p>
+              ) : (
+                <select
+                  value={poId || inspectablePOs[0]?.id || ''}
+                  onChange={(e) => handlePOChange(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  {inspectablePOs.map((po) => (
+                    <option key={po.id} value={po.id}>
+                      {po.id} — {po.vendorName}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">QA Inspector</label>
@@ -237,7 +243,8 @@ export const GoodsReceiptPage: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              disabled={inspectablePOs.length === 0}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Save GRN Inspection
             </button>

@@ -42,6 +42,14 @@ const STATUS_MAP: Record<string, StyleRule> = {
   Rejected: { classes: 'bg-red-50 text-red-700 border-red-200', Icon: XCircle },
   Failed: { classes: 'bg-red-50 text-red-700 border-red-200', Icon: XCircle },
   Suspended: { classes: 'bg-red-50 text-red-700 border-red-200', Icon: XCircle },
+  'Low Risk': { classes: 'bg-emerald-50 text-emerald-700 border-emerald-200', Icon: CheckCircle2 },
+  'Moderate Risk': { classes: 'bg-amber-50 text-amber-800 border-amber-200', Icon: AlertTriangle },
+  'Elevated Risk': { classes: 'bg-red-50 text-red-700 border-red-200', Icon: AlertTriangle },
+  'Verified On-Time': { classes: 'bg-emerald-50 text-emerald-700 border-emerald-200', Icon: CheckCircle2 },
+  'Minor Delay': { classes: 'bg-amber-50 text-amber-800 border-amber-200', Icon: Clock },
+  'Quality Escalation': { classes: 'bg-red-50 text-red-700 border-red-200', Icon: AlertTriangle },
+  'Approved Partner': { classes: 'bg-blue-50 text-blue-700 border-blue-200', Icon: CheckCircle2 },
+  'Pre-Evaluation Candidate': { classes: 'bg-purple-50 text-purple-700 border-purple-200', Icon: FileCheck2 },
 };
 
 export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {

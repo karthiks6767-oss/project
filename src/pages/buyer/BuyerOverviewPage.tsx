@@ -114,46 +114,55 @@ export const BuyerOverviewPage: React.FC = () => {
             </button>
           </div>
           <div className="mt-4 h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={MONTHLY_PERFORMANCE_SERIES} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="buyerOnTime" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2563EB" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="buyerAccuracy" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#7C3AED" stopOpacity={0.18} />
-                    <stop offset="95%" stopColor="#7C3AED" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <YAxis domain={[75, 100]} tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: '10px',
-                    border: '1px solid #E2E8F0',
-                    fontSize: '12px',
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="onTimeRate"
-                  name="On-Time Delivery %"
-                  stroke="#2563EB"
-                  strokeWidth={2.5}
-                  fill="url(#buyerOnTime)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="invoiceAccuracy"
-                  name="Invoice Match Accuracy %"
-                  stroke="#7C3AED"
-                  strokeWidth={2.5}
-                  fill="url(#buyerAccuracy)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            {MONTHLY_PERFORMANCE_SERIES.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
+                <p className="text-sm font-medium text-slate-700">No vendor performance history yet</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Add vendors and complete purchase orders to track SLA performance trends.
+                </p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={MONTHLY_PERFORMANCE_SERIES} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="buyerOnTime" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563EB" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="buyerAccuracy" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#7C3AED" stopOpacity={0.18} />
+                      <stop offset="95%" stopColor="#7C3AED" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <YAxis domain={[75, 100]} tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '10px',
+                      border: '1px solid #E2E8F0',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="onTimeRate"
+                    name="On-Time Delivery %"
+                    stroke="#2563EB"
+                    strokeWidth={2.5}
+                    fill="url(#buyerOnTime)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="invoiceAccuracy"
+                    name="Invoice Match Accuracy %"
+                    stroke="#7C3AED"
+                    strokeWidth={2.5}
+                    fill="url(#buyerAccuracy)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -238,23 +247,31 @@ export const BuyerOverviewPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {recentPOs.map((po) => (
-                  <tr key={po.id} className="hover:bg-slate-50">
-                    <td className="px-5 py-3 font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                      {po.id}
-                    </td>
-                    <td className="px-5 py-3 text-slate-700">
-                      <p className="font-medium text-slate-900 truncate max-w-[180px]">{po.vendorName}</p>
-                      <p className="text-xs text-slate-500 truncate max-w-[180px]">{po.title}</p>
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">
-                      {formatCurrency(po.totalAmount)}
-                    </td>
-                    <td className="px-5 py-3">
-                      <StatusBadge status={po.status} />
+                {recentPOs.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-xs text-slate-500">
+                      No purchase orders created yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  recentPOs.map((po) => (
+                    <tr key={po.id} className="hover:bg-slate-50">
+                      <td className="px-5 py-3 font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                        {po.id}
+                      </td>
+                      <td className="px-5 py-3 text-slate-700">
+                        <p className="font-medium text-slate-900 truncate max-w-[180px]">{po.vendorName}</p>
+                        <p className="text-xs text-slate-500 truncate max-w-[180px]">{po.title}</p>
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatCurrency(po.totalAmount)}
+                      </td>
+                      <td className="px-5 py-3">
+                        <StatusBadge status={po.status} />
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -287,26 +304,34 @@ export const BuyerOverviewPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {recentInvoices.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50">
-                    <td className="px-5 py-3 whitespace-nowrap">
-                      <p className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                        {inv.invoiceNumber}
-                      </p>
-                      <p className="text-xs text-slate-500 font-mono">{inv.poId}</p>
-                    </td>
-                    <td className="px-5 py-3 text-slate-700">
-                      <p className="font-medium text-slate-900 truncate max-w-[170px]">{inv.vendorName}</p>
-                      <p className="text-xs text-slate-500">{inv.matchStatus}</p>
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">
-                      {formatCurrency(inv.billedAmount)}
-                    </td>
-                    <td className="px-5 py-3">
-                      <StatusBadge status={inv.status} />
+                {recentInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-xs text-slate-500">
+                      No invoice activity recorded yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  recentInvoices.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-50">
+                      <td className="px-5 py-3 whitespace-nowrap">
+                        <p className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                          {inv.invoiceNumber}
+                        </p>
+                        <p className="text-xs text-slate-500 font-mono">{inv.poId}</p>
+                      </td>
+                      <td className="px-5 py-3 text-slate-700">
+                        <p className="font-medium text-slate-900 truncate max-w-[170px]">{inv.vendorName}</p>
+                        <p className="text-xs text-slate-500">{inv.matchStatus}</p>
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatCurrency(inv.billedAmount)}
+                      </td>
+                      <td className="px-5 py-3">
+                        <StatusBadge status={inv.status} />
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

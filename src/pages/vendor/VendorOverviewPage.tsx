@@ -51,7 +51,7 @@ export const VendorOverviewPage: React.FC = () => {
   const pendingPayments = myPayments
     .filter((p) => p.status !== 'Paid')
     .reduce((sum, p) => sum + p.amount, 0);
-  const performanceScore = myVendor?.overallScore ?? 96;
+  const performanceScore = myVendor?.overallScore ?? 0;
 
   return (
     <div className="space-y-6">
@@ -116,7 +116,11 @@ export const VendorOverviewPage: React.FC = () => {
         <StatCard
           title="Current Performance Score"
           value={`${performanceScore}/100`}
-          subtitle={`${myVendor?.onTimeRate ?? 96}% On-Time · ${myVendor?.qualityScore ?? 95}% QA`}
+          subtitle={
+            myVendor
+              ? `${myVendor.onTimeRate}% On-Time · ${myVendor.qualityScore}% QA`
+              : 'No performance records yet'
+          }
           icon={Award}
           accent="emerald"
           onClick={() => navigate('/vendor/performance')}
@@ -143,38 +147,44 @@ export const VendorOverviewPage: React.FC = () => {
               View Breakdown
             </button>
           </div>
-          <div className="mt-4 h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={VENDOR_PORTAL_MONTHLY_SERIES} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="vendorOnTime" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#7C3AED" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#7C3AED" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <YAxis domain={[80, 100]} tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '12px' }} />
-                <Area
-                  type="monotone"
-                  dataKey="onTimeRate"
-                  name="On-Time Rate %"
-                  stroke="#7C3AED"
-                  strokeWidth={2.5}
-                  fill="url(#vendorOnTime)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="invoiceAccuracy"
-                  name="Invoice Accuracy %"
-                  stroke="#2563EB"
-                  strokeWidth={2}
-                  fillOpacity={0}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {VENDOR_PORTAL_MONTHLY_SERIES.length === 0 ? (
+            <div className="mt-4 flex h-72 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 text-center text-sm text-slate-500">
+              No monthly SLA history recorded yet. Performance metrics populate as purchase orders and deliveries complete.
+            </div>
+          ) : (
+            <div className="mt-4 h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={VENDOR_PORTAL_MONTHLY_SERIES} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="vendorOnTime" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#7C3AED" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#7C3AED" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <YAxis domain={[80, 100]} tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '12px' }} />
+                  <Area
+                    type="monotone"
+                    dataKey="onTimeRate"
+                    name="On-Time Rate %"
+                    stroke="#7C3AED"
+                    strokeWidth={2.5}
+                    fill="url(#vendorOnTime)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="invoiceAccuracy"
+                    name="Invoice Accuracy %"
+                    stroke="#2563EB"
+                    strokeWidth={2}
+                    fillOpacity={0}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
@@ -195,24 +205,30 @@ export const VendorOverviewPage: React.FC = () => {
           </div>
 
           <div className="mt-4 space-y-3">
-            {myPOs.slice(0, 4).map((po) => (
-              <div
-                key={po.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5"
-              >
-                <div className="min-w-0">
-                  <p className="font-mono text-xs font-semibold text-slate-900">{po.id}</p>
-                  <p className="text-sm font-medium text-slate-800 truncate">{po.title}</p>
-                  <p className="text-xs text-slate-500">
-                    Due {formatDate(po.expectedDeliveryDate)} ·{' '}
-                    <span className="font-mono font-medium text-slate-700">
-                      {formatCurrency(po.totalAmount)}
-                    </span>
-                  </p>
-                </div>
-                <StatusBadge status={po.status} />
+            {myPOs.length === 0 ? (
+              <div className="flex h-60 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 text-center text-sm text-slate-500">
+                No purchase orders assigned yet. Orders issued by the Buyer will appear here.
               </div>
-            ))}
+            ) : (
+              myPOs.slice(0, 4).map((po) => (
+                <div
+                  key={po.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5"
+                >
+                  <div className="min-w-0">
+                    <p className="font-mono text-xs font-semibold text-slate-900">{po.id}</p>
+                    <p className="text-sm font-medium text-slate-800 truncate">{po.title}</p>
+                    <p className="text-xs text-slate-500">
+                      Due {formatDate(po.expectedDeliveryDate)} ·{' '}
+                      <span className="font-mono font-medium text-slate-700">
+                        {formatCurrency(po.totalAmount)}
+                      </span>
+                    </p>
+                  </div>
+                  <StatusBadge status={po.status} />
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

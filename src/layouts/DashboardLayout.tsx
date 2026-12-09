@@ -17,6 +17,7 @@ import {
   MessageSquareCode,
   PackageCheck,
   RotateCcw,
+  Scale,
   ShoppingCart,
   Truck,
   UserCircle2,
@@ -39,6 +40,7 @@ const BUYER_NAV: NavItem[] = [
   { label: 'Delivery Tracking', to: '/buyer/deliveries', icon: Truck },
   { label: 'Goods Receipt & QA', to: '/buyer/goods-receipt', icon: ClipboardCheck },
   { label: 'Vendor Performance', to: '/buyer/performance', icon: Award },
+  { label: 'Vendor Comparison', to: '/buyer/vendor-comparison', icon: Scale },
   { label: 'Invoice Management', to: '/buyer/invoices', icon: FileText },
   { label: 'Payment Management', to: '/buyer/payments', icon: CreditCard },
   { label: 'Reports & Analytics', to: '/buyer/analytics', icon: BarChart3 },
@@ -54,6 +56,7 @@ const VENDOR_NAV: NavItem[] = [
   { label: 'Invoice History', to: '/vendor/invoices', icon: History },
   { label: 'Payment Tracking', to: '/vendor/payments', icon: CreditCard },
   { label: 'Performance Overview', to: '/vendor/performance', icon: FileSpreadsheet },
+  { label: 'Vendor Comparison', to: '/vendor/comparison', icon: Scale },
 ];
 
 export const DashboardLayout: React.FC<{ role: UserRole }> = ({ role }) => {
@@ -186,11 +189,11 @@ export const DashboardLayout: React.FC<{ role: UserRole }> = ({ role }) => {
             <button
               type="button"
               onClick={resetDemoData}
-              title="Restore sample dataset"
+              title="Clear all entered workspace data"
               className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reset Sample Data</span>
+              <span>Clear Workspace Data</span>
             </button>
 
             <div className="flex items-center gap-2.5 border-l border-slate-200 pl-3">

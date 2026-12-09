@@ -102,20 +102,29 @@ export const VendorPerformancePage: React.FC = () => {
           </p>
         </div>
         <div className="mt-4 h-72 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-              <YAxis domain={[60, 100]} tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-              <Tooltip
-                contentStyle={{ borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '12px' }}
-              />
-              <Legend wrapperStyle={{ fontSize: '12px' }} />
-              <Bar dataKey="onTimeRate" name="On-Time %" fill="#2563EB" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="qualityScore" name="Quality %" fill="#7C3AED" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="invoiceAccuracy" name="Invoice Accuracy %" fill="#0F172A" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          {chartData.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
+              <p className="text-sm font-medium text-slate-700">No vendor scorecard data yet</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Add vendors in Vendor Management to compare SLA delivery, quality, and invoice accuracy scores.
+              </p>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                <YAxis domain={[60, 100]} tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  contentStyle={{ borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '12px' }}
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Bar dataKey="onTimeRate" name="On-Time %" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="qualityScore" name="Quality %" fill="#7C3AED" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="invoiceAccuracy" name="Invoice Accuracy %" fill="#0F172A" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </div>
 

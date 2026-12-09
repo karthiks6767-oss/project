@@ -55,37 +55,43 @@ export const VendorDeliveryUpdatesPage: React.FC = () => {
         </div>
 
         <div className="mt-4 space-y-3">
-          {activePOs.map((po) => {
-            const del = deliveries.find((d) => d.poId === po.id);
-            return (
-              <div
-                key={po.id}
-                className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-blue-600">{po.id}</span>
-                    <StatusBadge status={del?.status || po.status} />
-                  </div>
-                  <p className="font-medium text-slate-900">{po.title}</p>
-                  <p className="text-xs text-slate-500">
-                    {del
-                      ? `${del.carrier} · Tracking ${del.trackingNumber} · ETA ${formatDate(del.estimatedArrival)}`
-                      : `Target Delivery: ${formatDate(po.expectedDeliveryDate)}`}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => openUpdateModal(po)}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+          {activePOs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-10 text-center text-sm text-slate-500">
+              No accepted purchase orders awaiting shipment updates yet. Accept an incoming order in Order Response to initialize delivery tracking.
+            </div>
+          ) : (
+            activePOs.map((po) => {
+              const del = deliveries.find((d) => d.poId === po.id);
+              return (
+                <div
+                  key={po.id}
+                  className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <Truck className="h-4 w-4" />
-                  <span>Update Delivery Status</span>
-                </button>
-              </div>
-            );
-          })}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-blue-600">{po.id}</span>
+                      <StatusBadge status={del?.status || po.status} />
+                    </div>
+                    <p className="font-medium text-slate-900">{po.title}</p>
+                    <p className="text-xs text-slate-500">
+                      {del
+                        ? `${del.carrier} · Tracking ${del.trackingNumber} · ETA ${formatDate(del.estimatedArrival)}`
+                        : `Target Delivery: ${formatDate(po.expectedDeliveryDate)}`}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openUpdateModal(po)}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+                  >
+                    <Truck className="h-4 w-4" />
+                    <span>Update Delivery Status</span>
+                  </button>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
 

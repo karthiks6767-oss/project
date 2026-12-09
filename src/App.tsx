@@ -1,9 +1,10 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ProtectedRoleRoute } from './components/ProtectedRoute';
 import { ToastContainer } from './components/ToastContainer';
-import { UserRole } from './data/types';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { LoginPage } from './pages/auth/LoginPage';
+import { UnauthorizedPage } from './pages/auth/UnauthorizedPage';
 import { BuyerOverviewPage } from './pages/buyer/BuyerOverviewPage';
 import { DeliveryTrackingPage } from './pages/buyer/DeliveryTrackingPage';
 import { GoodsReceiptPage } from './pages/buyer/GoodsReceiptPage';
@@ -22,25 +23,12 @@ import { VendorPaymentTrackingPage } from './pages/vendor/VendorPaymentTrackingP
 import { VendorPerformanceOverviewPage } from './pages/vendor/VendorPerformanceOverviewPage';
 import { VendorProfilePage } from './pages/vendor/VendorProfilePage';
 import { VendorPurchaseOrdersPage } from './pages/vendor/VendorPurchaseOrdersPage';
+import { VendorComparisonPage } from './pages/vendor/VendorComparisonPage';
 import { ProcurementProvider, useProcurement } from './services/ProcurementContext';
 
-const ProtectedRoleRoute: React.FC<{ role: UserRole; children: React.ReactNode }> = ({
-  role,
-  children,
-}) => {
-  const { user } = useProcurement();
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-  if (user.role !== role) {
-    return <Navigate to={user.role === 'buyer' ? '/buyer/overview' : '/vendor/overview'} replace />;
-  }
-  return <>{children}</>;
-};
-
 const RootRedirect: React.FC = () => {
-  const { user } = useProcurement();
-  if (!user) return <Navigate to="/login" replace />;
+  const { user, isAuthenticated } = useProcurement();
+  if (!isAuthenticated || !user) return <Navigate to="/login" replace />;
   return <Navigate to={user.role === 'buyer' ? '/buyer/overview' : '/vendor/overview'} replace />;
 };
 
@@ -51,8 +39,9 @@ export default function App() {
         <Routes>
           <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
-          {/* Buyer Portal Routes */}
+          {/* Protected Buyer Portal Routes */}
           <Route
             path="/buyer"
             element={
@@ -62,18 +51,89 @@ export default function App() {
             }
           >
             <Route index element={<Navigate to="overview" replace />} />
-            <Route path="overview" element={<BuyerOverviewPage />} />
-            <Route path="vendors" element={<VendorManagementPage />} />
-            <Route path="purchase-orders" element={<PurchaseOrderManagementPage />} />
-            <Route path="deliveries" element={<DeliveryTrackingPage />} />
-            <Route path="goods-receipt" element={<GoodsReceiptPage />} />
-            <Route path="performance" element={<VendorPerformancePage />} />
-            <Route path="invoices" element={<InvoiceManagementPage />} />
-            <Route path="payments" element={<PaymentManagementPage />} />
-            <Route path="analytics" element={<ReportsAnalyticsPage />} />
+            <Route
+              path="overview"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:overview:view">
+                  <BuyerOverviewPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="vendors"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:vendors:manage">
+                  <VendorManagementPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="purchase-orders"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:po:create">
+                  <PurchaseOrderManagementPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="deliveries"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:deliveries:view">
+                  <DeliveryTrackingPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="goods-receipt"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:grn:inspect">
+                  <GoodsReceiptPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="performance"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:performance:view">
+                  <VendorPerformancePage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="vendor-comparison"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:performance:view">
+                  <VendorComparisonPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="invoices"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:invoices:review">
+                  <InvoiceManagementPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="payments"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:payments:release">
+                  <PaymentManagementPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="analytics"
+              element={
+                <ProtectedRoleRoute role="buyer" requiredPermission="buyer:analytics:view">
+                  <ReportsAnalyticsPage />
+                </ProtectedRoleRoute>
+              }
+            />
           </Route>
 
-          {/* Vendor Portal Routes */}
+          {/* Protected Vendor Portal Routes */}
           <Route
             path="/vendor"
             element={
@@ -83,15 +143,86 @@ export default function App() {
             }
           >
             <Route index element={<Navigate to="overview" replace />} />
-            <Route path="overview" element={<VendorOverviewPage />} />
-            <Route path="profile" element={<VendorProfilePage />} />
-            <Route path="purchase-orders" element={<VendorPurchaseOrdersPage />} />
-            <Route path="order-response" element={<VendorOrderResponsePage />} />
-            <Route path="deliveries" element={<VendorDeliveryUpdatesPage />} />
-            <Route path="invoice-submit" element={<VendorInvoiceSubmissionPage />} />
-            <Route path="invoices" element={<VendorInvoiceHistoryPage />} />
-            <Route path="payments" element={<VendorPaymentTrackingPage />} />
-            <Route path="performance" element={<VendorPerformanceOverviewPage />} />
+            <Route
+              path="overview"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:overview:view">
+                  <VendorOverviewPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="profile"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:profile:edit">
+                  <VendorProfilePage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="purchase-orders"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:po:view">
+                  <VendorPurchaseOrdersPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="order-response"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:po:respond">
+                  <VendorOrderResponsePage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="deliveries"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:deliveries:update">
+                  <VendorDeliveryUpdatesPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="invoice-submit"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:invoices:submit">
+                  <VendorInvoiceSubmissionPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="invoices"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:invoices:view">
+                  <VendorInvoiceHistoryPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="payments"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:payments:view">
+                  <VendorPaymentTrackingPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="performance"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:performance:view">
+                  <VendorPerformanceOverviewPage />
+                </ProtectedRoleRoute>
+              }
+            />
+            <Route
+              path="comparison"
+              element={
+                <ProtectedRoleRoute role="vendor" requiredPermission="vendor:performance:view">
+                  <VendorComparisonPage />
+                </ProtectedRoleRoute>
+              }
+            />
           </Route>
 
           <Route path="*" element={<RootRedirect />} />

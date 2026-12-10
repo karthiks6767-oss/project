@@ -1,8 +1,6 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "experimentalDecorators": true,
-    "useDefineForClassFields": false,
     "module": "ESNext",
     "types": ["vite/client"],
     "lib": [
@@ -15,14 +13,9 @@
     "isolatedModules": true,
     "moduleDetection": "force",
     "allowJs": true,
-    "jsx": "react-jsx",
-    "paths": {
-      "@/*": [
-        "./*"
-      ]
-    },
-    "allowImportingTsExtensions": true,
+    "checkJs": false,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "include": ["src/js/**/*.js", "vite.config.js"],
+  "exclude": ["dist", "node_modules"]
 }

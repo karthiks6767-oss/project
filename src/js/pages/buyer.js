@@ -1,0 +1,1976 @@
+import { bindChartTooltips, renderBarChartSvg, renderDonutChartSvg } from '../charts.js';
+import {
+  closeModal,
+  openConfirmDialog,
+  openModal,
+  renderDataTable,
+  renderStarDisplay,
+  renderStarPicker,
+  renderStatCard,
+  renderStatusBadge,
+  renderThreeWayMatchCard,
+} from '../components.js';
+import { MONTHLY_PERFORMANCE_SERIES } from '../data.js';
+import { icon } from '../icons.js';
+import { store } from '../store.js';
+import {
+  downloadCsv,
+  escapeHtml,
+  formatCurrency,
+  formatCurrencyExact,
+  formatDate,
+} from '../utils.js';
+
+const uiState = {
+  vendors: { search: '', status: 'All' },
+  pos: { search: '', status: 'All' },
+  deliveries: { search: '', status: 'All' },
+  grns: { search: '', status: 'All' },
+  perf: { search: '', status: 'All' },
+  invoices: { search: '', status: 'All' },
+  payments: { search: '', status: 'All' },
+};
+
+function bindDataTableControls(root, stateBucket, rerender) {
+  const searchEl = root.querySelector('[data-table-search]');
+  if (searchEl) {
+    searchEl.addEventListener('input', (e) => {
+      stateBucket.search = e.target.value;
+      rerender();
+    });
+  }
+  root.querySelectorAll('[data-table-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stateBucket.status = btn.getAttribute('data-filter-value') || 'All';
+      rerender();
+    });
+  });
+}
+
+/* 1. BUYER OVERVIEW */
+export function renderBuyerOverviewPage({ navigate, rerender }) {
+  const { vendors, purchaseOrders, deliveries, invoices, payments } = store.snapshot;
+
+  const totalVendors = vendors.length;
+  const activePOs = purchaseOrders.filter((p) =>
+    ['Pending Response', 'Accepted', 'In Transit'].includes(p.status)
+  ).length;
+  const pendingDeliveries = deliveries.filter((d) => d.status !== 'Delivered').length;
+  const invoicesAwaitingApproval = invoices.filter((i) =>
+    ['Submitted', 'Under Review'].includes(i.status)
+  ).length;
+  const totalOutstandingPayments = payments
+    .filter((p) => p.status !== 'Paid')
+    .reduce((sum, p) => sum + p.amount, 0);
+
+  const recentPOs = purchaseOrders.slice(0, 5);
+  const recentInvoices = invoices.slice(0, 5);
+  const deliveryAlerts = deliveries.filter(
+    (d) => d.status === 'Delayed' || d.status === 'In Transit' || d.status === 'Scheduled'
+  );
+
+  const html = `
+    <div class="space-y-6">
+      <!-- 5 Required Buyer Overview KPIs -->
+      <div class="grid grid-cols-1 sm-grid-2 xl-grid-5 gap-4">
+        ${renderStatCard({
+          title: 'Total Vendors',
+          value: totalVendors,
+          subtitle: `${vendors.filter((v) => v.status === 'Active').length} active partners`,
+          iconName: 'building-2',
+          accent: 'blue',
+          navTo: '/buyer/vendors',
+        })}
+        ${renderStatCard({
+          title: 'Active Purchase Orders',
+          value: activePOs,
+          subtitle: 'Open or in fulfillment',
+          iconName: 'shopping-cart',
+          accent: 'purple',
+          navTo: '/buyer/purchase-orders',
+        })}
+        ${renderStatCard({
+          title: 'Pending Deliveries',
+          value: pendingDeliveries,
+          subtitle: `${deliveries.filter((d) => d.status === 'Delayed').length} delayed shipment`,
+          iconName: 'truck',
+          accent: 'amber',
+          navTo: '/buyer/deliveries',
+        })}
+        ${renderStatCard({
+          title: 'Invoices Awaiting Approval',
+          value: invoicesAwaitingApproval,
+          subtitle: 'Pending 3-way sign-off',
+          iconName: 'file-warning',
+          accent: 'blue',
+          navTo: '/buyer/invoices',
+        })}
+        ${renderStatCard({
+          title: 'Total Outstanding Payments',
+          value: formatCurrency(totalOutstandingPayments),
+          subtitle: `${payments.filter((p) => p.status === 'Overdue').length} overdue payout`,
+          iconName: 'credit-card',
+          accent: 'red',
+          navTo: '/buyer/payments',
+        })}
+      </div>
+
+      <!-- Vendor Performance Chart & Delivery Alerts -->
+      <div class="grid grid-cols-1 lg-grid-12 gap-6">
+        <div class="card card-p5 lg-col-span-8">
+          <div class="card-header">
+            <div>
+              <h2 class="section-title">Vendor Performance Trajectory</h2>
+              <p class="section-subtitle">
+                6-month supplier SLA average across On-Time Delivery, Quality &amp; Invoice Accuracy
+              </p>
+            </div>
+            <button type="button" data-nav="/buyer/performance" class="btn-link-blue">
+              <span>Full Scorecards</span>
+              ${icon('arrow-up-right', 'icon-sm')}
+            </button>
+          </div>
+          <div class="mt-4 h-72 w-full">
+            ${
+              MONTHLY_PERFORMANCE_SERIES.length === 0
+                ? `<div class="empty-box h-full">
+                    <p class="text-sm font-medium text-slate-700">No vendor performance history yet</p>
+                    <p class="mt-1 text-xs text-slate-500">
+                      Add vendors and complete purchase orders to track SLA performance trends.
+                    </p>
+                  </div>`
+                : renderBarChartSvg({
+                    data: MONTHLY_PERFORMANCE_SERIES,
+                    labelKey: 'month',
+                    series: [
+                      { key: 'onTimeRate', name: 'On-Time Delivery %', color: '#2563EB' },
+                      { key: 'invoiceAccuracy', name: 'Invoice Match Accuracy %', color: '#7C3AED' },
+                    ],
+                    domainMax: 100,
+                    valueFormatter: (v) => `${v}%`,
+                  })
+            }
+          </div>
+        </div>
+
+        <div class="card card-p5 lg-col-span-4 flex flex-col">
+          <div class="card-header">
+            <div>
+              <h2 class="section-title">Delivery Alerts</h2>
+              <p class="section-subtitle">Live transit exceptions &amp; arrivals</p>
+            </div>
+            <button type="button" data-nav="/buyer/deliveries" class="btn-link-blue">Track All</button>
+          </div>
+
+          <div class="mt-4 flex-1 space-y-3">
+            ${
+              deliveryAlerts.length === 0
+                ? `<p class="py-8 text-center text-sm text-slate-500">All active shipments are operating on schedule.</p>`
+                : deliveryAlerts
+                    .map(
+                      (del) => `
+                  <div class="rounded-lg border p-3.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(del.poId)}</span>
+                      ${renderStatusBadge(del.status)}
+                    </div>
+                    <p class="mt-1.5 text-sm font-medium text-slate-800">${escapeHtml(del.vendorName)}</p>
+                    <p class="mt-0.5 text-xs text-slate-500">
+                      ${escapeHtml(del.carrier)} · ETA ${formatDate(del.estimatedArrival)}
+                    </p>
+                    ${
+                      del.delayReason
+                        ? `<div class="mt-2 alert alert-red">
+                            ${icon('alert-triangle', 'icon-sm')}
+                            <span>${escapeHtml(del.delayReason)}</span>
+                          </div>`
+                        : ''
+                    }
+                  </div>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Purchase Orders & Recent Invoice Activity -->
+      <div class="grid grid-cols-1 xl-grid-2 gap-6">
+        <div class="card card-overflow">
+          <div class="card-header-bordered">
+            <div>
+              <h2 class="section-title">Recent Purchase Orders</h2>
+              <p class="section-subtitle">Latest procurement dispatches</p>
+            </div>
+            <button type="button" data-nav="/buyer/purchase-orders" class="btn-link-blue">Manage POs</button>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>PO Number</th>
+                  <th>Vendor</th>
+                  <th class="text-right">Amount</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  recentPOs.length === 0
+                    ? `<tr><td colspan="4" class="py-8 text-center text-xs text-slate-500">No purchase orders created yet.</td></tr>`
+                    : recentPOs
+                        .map(
+                          (po) => `
+                      <tr>
+                        <td class="font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">${escapeHtml(po.id)}</td>
+                        <td>
+                          <p class="font-medium text-slate-900 truncate" style="max-width:180px;">${escapeHtml(po.vendorName)}</p>
+                          <p class="text-xs text-slate-500 truncate" style="max-width:180px;">${escapeHtml(po.title)}</p>
+                        </td>
+                        <td class="text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">${formatCurrency(po.totalAmount)}</td>
+                        <td>${renderStatusBadge(po.status)}</td>
+                      </tr>
+                    `
+                        )
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card card-overflow">
+          <div class="card-header-bordered">
+            <div>
+              <h2 class="section-title">Recent Invoice Activity</h2>
+              <p class="section-subtitle">3-way match verification &amp; approvals</p>
+            </div>
+            <button type="button" data-nav="/buyer/invoices" class="btn-link-blue">Review Invoices</button>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Vendor</th>
+                  <th class="text-right">Billed</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  recentInvoices.length === 0
+                    ? `<tr><td colspan="4" class="py-8 text-center text-xs text-slate-500">No invoice activity recorded yet.</td></tr>`
+                    : recentInvoices
+                        .map(
+                          (inv) => `
+                      <tr>
+                        <td class="whitespace-nowrap">
+                          <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(inv.invoiceNumber)}</p>
+                          <p class="text-xs text-slate-500 font-mono">${escapeHtml(inv.poId)}</p>
+                        </td>
+                        <td>
+                          <p class="font-medium text-slate-900 truncate" style="max-width:170px;">${escapeHtml(inv.vendorName)}</p>
+                          <p class="text-xs text-slate-500">${escapeHtml(inv.matchStatus)}</p>
+                        </td>
+                        <td class="text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">${formatCurrency(inv.billedAmount)}</td>
+                        <td>${renderStatusBadge(inv.status)}</td>
+                      </tr>
+                    `
+                        )
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Registered Vendors & Pending Approvals -->
+      <div class="card card-overflow">
+        <div class="card-header-bordered">
+          <div>
+            <h2 class="section-title">Registered Vendors &amp; Approvals</h2>
+            <p class="section-subtitle">
+              Suppliers registered through the Vendor Portal automatically appear here for management
+            </p>
+          </div>
+          <button type="button" data-nav="/buyer/vendors" class="btn-link-blue">Manage All Vendors</button>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Vendor</th>
+                <th>Primary Contact</th>
+                <th>Category &amp; Terms</th>
+                <th>Status</th>
+                <th class="text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                vendors.length === 0
+                  ? `<tr><td colspan="5" class="py-8 text-center text-xs text-slate-500">No vendors registered yet. Registered vendor profiles will appear here automatically.</td></tr>`
+                  : vendors
+                      .map(
+                        (v) => `
+                    <tr>
+                      <td>
+                        <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
+                        <p class="font-mono text-xs text-slate-500">${escapeHtml(v.id)}</p>
+                      </td>
+                      <td>
+                        <p class="text-slate-800">${escapeHtml(v.contactName)}</p>
+                        <p class="text-xs text-slate-500">${escapeHtml(v.email)}</p>
+                      </td>
+                      <td class="text-xs text-slate-600">
+                        <p>${escapeHtml(v.category)}</p>
+                        <p class="font-mono text-slate-500">${escapeHtml(v.paymentTerms)}</p>
+                      </td>
+                      <td>${renderStatusBadge(v.status)}</td>
+                      <td class="text-right">
+                        ${
+                          v.status === 'Under Review'
+                            ? `<button type="button" data-approve-vendor="${escapeHtml(v.id)}" class="btn btn-sm btn-emerald">
+                                ${icon('check-circle-2', 'icon-sm')}
+                                <span>Approve</span>
+                              </button>`
+                            : `<button type="button" data-nav="/buyer/vendors" class="btn btn-sm btn-outline">Manage</button>`
+                        }
+                      </td>
+                    </tr>
+                  `
+                      )
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindChartTooltips(root);
+      root.querySelectorAll('[data-approve-vendor]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          store.updateVendor(btn.getAttribute('data-approve-vendor'), { status: 'Active' });
+          rerender();
+        });
+      });
+    },
+  };
+}
+
+/* 2. VENDOR MANAGEMENT (Manage/Approve/Edit/Delete only — Buyers cannot add vendors) */
+export function renderVendorManagementPage({ rerender }) {
+  const { vendors } = store.snapshot;
+  const { search, status } = uiState.vendors;
+  const q = search.trim().toLowerCase();
+
+  const filtered = vendors.filter((v) => {
+    const matchesStatus = status === 'All' || v.status === status;
+    const matchesSearch =
+      !q ||
+      v.name.toLowerCase().includes(q) ||
+      v.id.toLowerCase().includes(q) ||
+      v.category.toLowerCase().includes(q) ||
+      v.contactName.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openEditVendorModal = (vendor) => {
+    openModal({
+      title: `Manage Vendor · ${vendor.id}`,
+      subtitle: 'Update supplier approval status, payment terms, and contact details.',
+      bodyHtml: `
+        <form id="edit-vendor-form" class="space-y-4">
+          <div class="grid grid-cols-1 sm-grid-2 gap-4">
+            <div>
+              <label class="field-label">Company Name</label>
+              <input name="name" type="text" required value="${escapeHtml(vendor.name)}" class="input" />
+            </div>
+            <div>
+              <label class="field-label">Category</label>
+              <select name="category" class="select">
+                ${[
+                  'Logistics & Freight',
+                  'IT & Cloud Services',
+                  'Hardware & Equipment',
+                  'Facilities Management',
+                  'Workplace & Supplies',
+                  'Packaging & Supply',
+                ]
+                  .map(
+                    (c) => `<option ${vendor.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Contact Name</label>
+              <input name="contactName" type="text" required value="${escapeHtml(vendor.contactName)}" class="input" />
+            </div>
+            <div>
+              <label class="field-label">Contact Email</label>
+              <input name="email" type="email" required value="${escapeHtml(vendor.email)}" class="input" />
+            </div>
+            <div>
+              <label class="field-label">Phone</label>
+              <input name="phone" type="text" required value="${escapeHtml(vendor.phone)}" class="input" />
+            </div>
+            <div>
+              <label class="field-label">Tax ID / EIN</label>
+              <input name="taxId" type="text" required value="${escapeHtml(vendor.taxId)}" class="input font-mono" />
+            </div>
+            <div>
+              <label class="field-label">Payment Terms</label>
+              <select name="paymentTerms" class="select">
+                ${['Net 15', 'Net 30', 'Net 45', 'Net 60']
+                  .map((t) => `<option value="${t}" ${vendor.paymentTerms === t ? 'selected' : ''}>${t}</option>`)
+                  .join('')}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Account Status</label>
+              <select name="status" class="select">
+                ${['Active', 'Under Review', 'Suspended']
+                  .map((s) => `<option value="${s}" ${vendor.status === s ? 'selected' : ''}>${s}</option>`)
+                  .join('')}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="field-label">Headquarters Address</label>
+            <input name="address" type="text" required value="${escapeHtml(vendor.address)}" class="input" />
+          </div>
+          <div class="modal-footer">
+            <button type="button" id="edit-vendor-cancel" class="btn btn-md btn-outline">Cancel</button>
+            <button type="submit" class="btn btn-md btn-primary">Save Vendor Changes</button>
+          </div>
+        </form>
+      `,
+      onMount: (slot) => {
+        slot.querySelector('#edit-vendor-cancel')?.addEventListener('click', closeModal);
+        slot.querySelector('#edit-vendor-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          store.updateVendor(vendor.id, {
+            name: String(fd.get('name') || ''),
+            category: String(fd.get('category') || ''),
+            contactName: String(fd.get('contactName') || ''),
+            email: String(fd.get('email') || ''),
+            phone: String(fd.get('phone') || ''),
+            taxId: String(fd.get('taxId') || ''),
+            paymentTerms: String(fd.get('paymentTerms') || 'Net 30'),
+            status: String(fd.get('status') || 'Active'),
+            address: String(fd.get('address') || ''),
+          });
+          closeModal();
+          rerender();
+        });
+      },
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      ${renderDataTable({
+        tableId: 'vendors',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search vendor, ID, category, or contact...',
+        filterOptions: ['All', 'Active', 'Under Review', 'Suspended'],
+        activeFilter: status,
+        emptyTitle: 'No registered vendors found',
+        emptyDescription:
+          'Vendors appear here once they register via the Vendor Portal. You can review, approve, update, or remove supplier accounts here.',
+        emptyActionHtml: `<button type="button" id="clear-vendor-filters" class="btn btn-md btn-outline">Clear Filters</button>`,
+        columns: [
+          {
+            header: 'Vendor Name',
+            render: (v) => `
+              <div>
+                <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
+                <p class="text-xs text-slate-500">
+                  <span class="font-mono">${escapeHtml(v.id)}</span> · ${escapeHtml(v.category)}
+                </p>
+              </div>
+            `,
+          },
+          {
+            header: 'Primary Contact',
+            render: (v) => `
+              <div>
+                <p class="text-slate-800">${escapeHtml(v.contactName)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(v.email)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Terms',
+            render: (v) => `<span class="font-mono text-xs text-slate-700">${escapeHtml(v.paymentTerms)}</span>`,
+          },
+          {
+            header: 'Performance',
+            align: 'right',
+            render: (v) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${v.overallScore}/100</span>`,
+          },
+          {
+            header: 'YTD Spend',
+            align: 'right',
+            render: (v) => `<span class="font-mono font-medium text-slate-900 tabular-nums">${formatCurrency(v.totalSpend)}</span>`,
+          },
+          {
+            header: 'Status',
+            render: (v) => renderStatusBadge(v.status),
+          },
+          {
+            header: 'Actions',
+            align: 'right',
+            render: (v) => `
+              <div class="inline-flex items-center gap-2">
+                ${
+                  v.status === 'Under Review'
+                    ? `<button type="button" data-approve-id="${escapeHtml(v.id)}" class="btn btn-xs btn-emerald">
+                        ${icon('check-circle-2', 'icon-sm')}
+                        <span>Approve</span>
+                      </button>`
+                    : ''
+                }
+                <button type="button" data-edit-id="${escapeHtml(v.id)}" aria-label="Edit ${escapeHtml(v.name)}" class="btn-icon edit">
+                  ${icon('edit-2', 'icon-md')}
+                </button>
+                <button type="button" data-delete-id="${escapeHtml(v.id)}" aria-label="Delete ${escapeHtml(v.name)}" class="btn-icon delete">
+                  ${icon('trash-2', 'icon-md')}
+                </button>
+              </div>
+            `,
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindDataTableControls(root, uiState.vendors, rerender);
+      root.querySelector('#clear-vendor-filters')?.addEventListener('click', () => {
+        uiState.vendors.search = '';
+        uiState.vendors.status = 'All';
+        rerender();
+      });
+      root.querySelectorAll('[data-approve-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          store.updateVendor(btn.getAttribute('data-approve-id'), { status: 'Active' });
+          rerender();
+        });
+      });
+      root.querySelectorAll('[data-edit-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const v = vendors.find((item) => item.id === btn.getAttribute('data-edit-id'));
+          if (v) openEditVendorModal(v);
+        });
+      });
+      root.querySelectorAll('[data-delete-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const v = vendors.find((item) => item.id === btn.getAttribute('data-delete-id'));
+          if (!v) return;
+          openConfirmDialog({
+            title: 'Delete Vendor Record',
+            message: `Remove ${v.name} (${v.id}) from the approved supplier directory? Historical purchase orders and invoices will remain archived for audit compliance.`,
+            confirmLabel: 'Delete Vendor',
+            onConfirm: () => {
+              store.deleteVendor(v.id);
+              rerender();
+            },
+          });
+        });
+      });
+    },
+  };
+}
+
+/* 3. PURCHASE ORDERS */
+export function renderPurchaseOrderManagementPage({ rerender }) {
+  const { vendors, purchaseOrders } = store.snapshot;
+  const { search, status } = uiState.pos;
+  const q = search.trim().toLowerCase();
+
+  const filtered = purchaseOrders.filter((po) => {
+    const matchesStatus = status === 'All' || po.status === status;
+    const matchesSearch =
+      !q ||
+      po.id.toLowerCase().includes(q) ||
+      po.title.toLowerCase().includes(q) ||
+      po.vendorName.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openCreatePOModal = () => {
+    let draftItems = [{ id: 'new-1', sku: 'SKU-100', description: '', quantity: 10, unitPrice: 250 }];
+
+    const renderLines = (container) => {
+      container.innerHTML = draftItems
+        .map(
+          (item, idx) => `
+        <div class="po-line-row">
+          <input type="text" required placeholder="SKU" value="${escapeHtml(item.sku)}" data-item-idx="${idx}" data-item-field="sku" class="col-span-12 sm-col-span-2 input font-mono text-xs" style="padding:0.375rem 0.625rem;" />
+          <input type="text" required placeholder="Item description" value="${escapeHtml(item.description)}" data-item-idx="${idx}" data-item-field="description" class="col-span-12 sm-col-span-5 input text-xs" style="padding:0.375rem 0.625rem;" />
+          <input type="number" min="1" required value="${item.quantity}" data-item-idx="${idx}" data-item-field="quantity" class="col-span-5 sm-col-span-2 input font-mono text-xs" style="padding:0.375rem 0.625rem;" />
+          <input type="number" min="1" required value="${item.unitPrice}" data-item-idx="${idx}" data-item-field="unitPrice" class="col-span-5 sm-col-span-2 input font-mono text-xs" style="padding:0.375rem 0.625rem;" />
+          <button type="button" data-remove-idx="${idx}" aria-label="Remove item" class="col-span-2 sm-col-span-1 flex justify-center text-slate-400">
+            ${icon('trash-2', 'icon-md')}
+          </button>
+        </div>
+      `
+        )
+        .join('');
+
+      const totalEl = document.getElementById('po-draft-total');
+      if (totalEl) {
+        const total = draftItems.reduce((s, it) => s + Number(it.quantity) * Number(it.unitPrice), 0);
+        totalEl.textContent = formatCurrency(total);
+      }
+
+      container.querySelectorAll('[data-item-field]').forEach((inp) => {
+        inp.addEventListener('input', (e) => {
+          const idx = Number(e.target.getAttribute('data-item-idx'));
+          const field = e.target.getAttribute('data-item-field');
+          draftItems[idx][field] =
+            field === 'quantity' || field === 'unitPrice' ? Number(e.target.value) : e.target.value;
+          const totalElNow = document.getElementById('po-draft-total');
+          if (totalElNow) {
+            const total = draftItems.reduce((s, it) => s + Number(it.quantity) * Number(it.unitPrice), 0);
+            totalElNow.textContent = formatCurrency(total);
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-remove-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (draftItems.length <= 1) return;
+          const idx = Number(btn.getAttribute('data-remove-idx'));
+          draftItems = draftItems.filter((_, i) => i !== idx);
+          renderLines(container);
+        });
+      });
+    };
+
+    openModal({
+      title: 'Create Purchase Order',
+      subtitle: "Issue a new order directly to an approved supplier's Vendor Portal.",
+      size: 'xl',
+      bodyHtml: `
+        <form id="create-po-form" class="space-y-5">
+          <div class="grid grid-cols-1 sm-grid-2 gap-4">
+            <div>
+              <label class="field-label">Select Vendor</label>
+              ${
+                vendors.length === 0
+                  ? `<p class="alert alert-amber">No vendors registered yet. Vendors must register via the Vendor Portal first.</p>`
+                  : `<select name="vendorId" class="select">
+                      ${vendors
+                        .map(
+                          (v) =>
+                            `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)} (${escapeHtml(v.paymentTerms)})</option>`
+                        )
+                        .join('')}
+                    </select>`
+              }
+            </div>
+            <div>
+              <label class="field-label">Expected Delivery Date</label>
+              <input name="expectedDeliveryDate" type="date" required value="2026-12-22" class="input" />
+            </div>
+            <div class="sm-col-span-2">
+              <label class="field-label">Order Title / Scope</label>
+              <input name="title" type="text" required placeholder="e.g., Q4 Regional Warehouse Forklift Maintenance & Parts" class="input" />
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold text-slate-700">Line Items</p>
+              <button type="button" id="po-add-line-btn" class="btn-link-blue">
+                ${icon('plus', 'icon-sm')}
+                <span>Add Item</span>
+              </button>
+            </div>
+            <div id="po-lines-container" class="space-y-2"></div>
+          </div>
+
+          <div>
+            <label class="field-label">Delivery &amp; Compliance Notes</label>
+            <textarea name="notes" rows="2" placeholder="Receiving dock instructions, SLA requirements..." class="textarea"></textarea>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
+            <div>
+              <p class="text-xs text-slate-500">Total Purchase Order Value</p>
+              <p id="po-draft-total" class="font-display text-xl font-bold text-slate-900 tabular-nums">$2,500</p>
+            </div>
+            <div class="flex gap-3">
+              <button type="button" id="create-po-cancel" class="btn btn-md btn-outline">Cancel</button>
+              <button type="submit" ${vendors.length === 0 ? 'disabled' : ''} class="btn btn-md btn-primary">Issue Purchase Order</button>
+            </div>
+          </div>
+        </form>
+      `,
+      onMount: (slot) => {
+        const linesContainer = slot.querySelector('#po-lines-container');
+        renderLines(linesContainer);
+
+        slot.querySelector('#po-add-line-btn')?.addEventListener('click', () => {
+          draftItems.push({
+            id: `new-${Date.now()}`,
+            sku: `SKU-${100 + draftItems.length * 15}`,
+            description: '',
+            quantity: 1,
+            unitPrice: 100,
+          });
+          renderLines(linesContainer);
+        });
+
+        slot.querySelector('#create-po-cancel')?.addEventListener('click', closeModal);
+        slot.querySelector('#create-po-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const targetVendorId = String(fd.get('vendorId') || vendors[0]?.id || '');
+          if (!targetVendorId) return;
+          const vendor = vendors.find((v) => v.id === targetVendorId);
+          store.createPurchaseOrder({
+            vendorId: targetVendorId,
+            title: String(fd.get('title') || ''),
+            category: vendor?.category || 'General Procurement',
+            expectedDeliveryDate: String(fd.get('expectedDeliveryDate') || ''),
+            notes: String(fd.get('notes') || ''),
+            items: draftItems,
+          });
+          closeModal();
+          rerender();
+        });
+      },
+    });
+  };
+
+  const openPODetailModal = (po) => {
+    openModal({
+      title: `${po.id} · ${po.title}`,
+      subtitle: `${po.vendorName} · Issued ${formatDate(po.issueDate)}`,
+      bodyHtml: `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-slate-50 p-3.5">
+            <div>
+              <p class="text-xs text-slate-500">Expected Delivery</p>
+              <p class="text-sm font-semibold text-slate-900 tabular-nums">${formatDate(po.expectedDeliveryDate)}</p>
+            </div>
+            <div>
+              <p class="text-xs text-slate-500">Total Value</p>
+              <p class="font-mono text-sm font-bold text-slate-900 tabular-nums">${formatCurrency(po.totalAmount)}</p>
+            </div>
+            ${renderStatusBadge(po.status)}
+          </div>
+          <div class="table-scroll rounded-lg border">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Description</th>
+                  <th class="text-right">Qty</th>
+                  <th class="text-right">Unit Price</th>
+                  <th class="text-right">Subtotal</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${po.items
+                  .map(
+                    (it) => `
+                  <tr>
+                    <td class="font-mono text-xs text-slate-600">${escapeHtml(it.sku)}</td>
+                    <td class="text-slate-800">${escapeHtml(it.description)}</td>
+                    <td class="text-right font-mono tabular-nums">${it.quantity}</td>
+                    <td class="text-right font-mono tabular-nums">${formatCurrency(it.unitPrice)}</td>
+                    <td class="text-right font-mono font-semibold tabular-nums">${formatCurrency(it.quantity * it.unitPrice)}</td>
+                  </tr>
+                `
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+          ${
+            po.vendorResponseNote
+              ? `<div class="rounded-lg border bg-slate-50 p-3.5 text-xs text-slate-700">
+                  <span class="font-semibold text-slate-900">Vendor Response: </span>${escapeHtml(po.vendorResponseNote)}
+                </div>`
+              : ''
+          }
+        </div>
+      `,
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      ${renderDataTable({
+        tableId: 'pos',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search PO number, title, or vendor...',
+        filterOptions: ['All', 'Pending Response', 'Accepted', 'In Transit', 'Delivered', 'Rejected', 'Closed'],
+        activeFilter: status,
+        rightActionsHtml: `
+          <button type="button" id="open-create-po-btn" class="btn btn-md btn-primary">
+            ${icon('plus', 'icon-md')}
+            <span>Create Purchase Order</span>
+          </button>
+        `,
+        columns: [
+          {
+            header: 'PO Number',
+            render: (po) => `<span class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(po.id)}</span>`,
+          },
+          {
+            header: 'Order Title & Vendor',
+            render: (po) => `
+              <div>
+                <p class="font-medium text-slate-900">${escapeHtml(po.title)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(po.vendorName)} · ${escapeHtml(po.category)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Expected Delivery',
+            render: (po) => `
+              <div>
+                <p class="text-slate-800 tabular-nums">${formatDate(po.expectedDeliveryDate)}</p>
+                <p class="text-xs text-slate-500">Issued ${formatDate(po.issueDate)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'PO Total',
+            align: 'right',
+            render: (po) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrency(po.totalAmount)}</span>`,
+          },
+          {
+            header: 'Status',
+            render: (po) => renderStatusBadge(po.status),
+          },
+          {
+            header: 'Details',
+            align: 'right',
+            render: (po) => `
+              <button type="button" data-view-po="${escapeHtml(po.id)}" class="btn btn-sm btn-outline">
+                ${icon('eye', 'icon-sm')}
+                <span>View</span>
+              </button>
+            `,
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindDataTableControls(root, uiState.pos, rerender);
+      root.querySelector('#open-create-po-btn')?.addEventListener('click', openCreatePOModal);
+      root.querySelectorAll('[data-view-po]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const po = purchaseOrders.find((p) => p.id === btn.getAttribute('data-view-po'));
+          if (po) openPODetailModal(po);
+        });
+      });
+    },
+  };
+}
+
+/* 4. DELIVERY TRACKING */
+export function renderDeliveryTrackingPage({ rerender }) {
+  const { deliveries } = store.snapshot;
+  const { search, status } = uiState.deliveries;
+  const q = search.trim().toLowerCase();
+
+  const filtered = deliveries.filter((d) => {
+    const matchesStatus = status === 'All' || d.status === status;
+    const matchesSearch =
+      !q ||
+      d.poId.toLowerCase().includes(q) ||
+      d.trackingNumber.toLowerCase().includes(q) ||
+      d.vendorName.toLowerCase().includes(q) ||
+      d.carrier.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openTimelineModal = (del) => {
+    openModal({
+      title: `Shipment Timeline · ${del.trackingNumber}`,
+      subtitle: `${del.vendorName} · ${del.carrier} (${del.poId})`,
+      bodyHtml: `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between rounded-lg border bg-slate-50 p-3.5">
+            <div>
+              <p class="text-xs text-slate-500">Current Status</p>
+              <p class="text-sm font-semibold text-slate-900 mt-0.5">ETA ${formatDate(del.estimatedArrival)}</p>
+            </div>
+            ${renderStatusBadge(del.status)}
+          </div>
+          ${
+            del.delayReason
+              ? `<div class="alert alert-red"><span class="font-semibold">Exception Notice: </span>${escapeHtml(del.delayReason)}</div>`
+              : ''
+          }
+          <div class="space-y-3 pt-1">
+            ${del.milestones
+              .map(
+                (m) => `
+              <div class="flex items-start gap-3 rounded-lg border p-3.5">
+                <div class="stat-icon accent-blue" style="width:2rem;height:2rem;">${icon('map-pin', 'icon-md')}</div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="text-sm font-semibold text-slate-900">${escapeHtml(m.location)}</p>
+                    <span class="font-mono text-xs text-slate-500 tabular-nums">${escapeHtml(m.timestamp)}</span>
+                  </div>
+                  <p class="mt-1 text-xs text-slate-600">${escapeHtml(m.note)}</p>
+                </div>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `,
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      ${renderDataTable({
+        tableId: 'deliveries',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search PO, tracking #, carrier, or vendor...',
+        filterOptions: ['All', 'Scheduled', 'In Transit', 'Delayed', 'Delivered'],
+        activeFilter: status,
+        columns: [
+          {
+            header: 'Shipment / PO',
+            render: (d) => `
+              <div>
+                <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(d.id)}</p>
+                <p class="font-mono text-xs text-slate-500">${escapeHtml(d.poId)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Vendor & Carrier',
+            render: (d) => `
+              <div>
+                <p class="font-medium text-slate-900">${escapeHtml(d.vendorName)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(d.carrier)} · <span class="font-mono">${escapeHtml(d.trackingNumber)}</span></p>
+              </div>
+            `,
+          },
+          {
+            header: 'Estimated Arrival',
+            render: (d) => `
+              <div>
+                <p class="text-slate-800 tabular-nums">${formatDate(d.estimatedArrival)}</p>
+                <p class="text-xs text-slate-500">Dispatched ${formatDate(d.dispatchDate)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Transit Status',
+            render: (d) => renderStatusBadge(d.status),
+          },
+          {
+            header: 'Milestones',
+            align: 'right',
+            render: (d) => `
+              <button type="button" data-track-id="${escapeHtml(d.id)}" class="btn btn-sm btn-outline">
+                ${icon('truck', 'icon-sm')}
+                <span>Track (${d.milestones.length})</span>
+              </button>
+            `,
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindDataTableControls(root, uiState.deliveries, rerender);
+      root.querySelectorAll('[data-track-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const del = deliveries.find((d) => d.id === btn.getAttribute('data-track-id'));
+          if (del) openTimelineModal(del);
+        });
+      });
+    },
+  };
+}
+
+/* 5. GOODS RECEIPT & QA */
+export function renderGoodsReceiptPage({ rerender }) {
+  const { grns, purchaseOrders } = store.snapshot;
+  const { search, status } = uiState.grns;
+  const q = search.trim().toLowerCase();
+
+  const inspectablePOs = purchaseOrders.filter((po) =>
+    ['Accepted', 'In Transit', 'Delivered'].includes(po.status)
+  );
+
+  const filtered = grns.filter((g) => {
+    const matchesStatus = status === 'All' || g.inspectionStatus === status;
+    const matchesSearch =
+      !q ||
+      g.id.toLowerCase().includes(q) ||
+      g.poId.toLowerCase().includes(q) ||
+      g.vendorName.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openLogGRNModal = () => {
+    const firstPO = inspectablePOs[0];
+    const defaultQty = firstPO ? firstPO.items.reduce((s, i) => s + Number(i.quantity), 0) : 10;
+
+    openModal({
+      title: 'Record Goods Receipt & Quality Inspection',
+      subtitle: 'Verified accepted quantities automatically update 3-way invoice matching.',
+      bodyHtml: `
+        <form id="grn-form" class="space-y-4">
+          <div class="grid grid-cols-1 sm-grid-2 gap-4">
+            <div>
+              <label class="field-label">Purchase Order</label>
+              ${
+                inspectablePOs.length === 0
+                  ? `<p class="alert alert-amber">No accepted or delivered Purchase Orders available for inspection yet.</p>`
+                  : `<select id="grn-po-select" name="poId" class="select">
+                      ${inspectablePOs
+                        .map(
+                          (po) =>
+                            `<option value="${escapeHtml(po.id)}">${escapeHtml(po.id)} — ${escapeHtml(po.vendorName)}</option>`
+                        )
+                        .join('')}
+                    </select>`
+              }
+            </div>
+            <div>
+              <label class="field-label">QA Inspector</label>
+              <input name="inspectorName" type="text" required value="Elena Rostova" class="input" />
+            </div>
+            <div>
+              <label class="field-label">Received Qty</label>
+              <input id="grn-received" name="receivedQty" type="number" min="0" required value="${defaultQty}" class="input font-mono" />
+            </div>
+            <div>
+              <label class="field-label">Accepted Qty</label>
+              <input id="grn-accepted" name="acceptedQty" type="number" min="0" required value="${defaultQty}" class="input font-mono" />
+            </div>
+            <div class="sm-col-span-2">
+              <label class="field-label">Inspection Status</label>
+              <select name="inspectionStatus" class="select">
+                <option value="Passed">Passed — 100% Accepted</option>
+                <option value="Partial">Partial — Some Units Defective</option>
+                <option value="Failed">Failed — Rejected Delivery</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="field-label">Quality Inspection Notes</label>
+            <textarea name="notes" rows="3" required placeholder="Document condition, packaging integrity, or serial defects..." class="textarea"></textarea>
+          </div>
+          <div class="modal-footer">
+            <button type="button" id="grn-cancel-btn" class="btn btn-md btn-outline">Cancel</button>
+            <button type="submit" ${inspectablePOs.length === 0 ? 'disabled' : ''} class="btn btn-md btn-primary">Save GRN Inspection</button>
+          </div>
+        </form>
+      `,
+      onMount: (slot) => {
+        slot.querySelector('#grn-po-select')?.addEventListener('change', (e) => {
+          const po = purchaseOrders.find((p) => p.id === e.target.value);
+          if (po) {
+            const total = po.items.reduce((s, i) => s + Number(i.quantity), 0);
+            slot.querySelector('#grn-received').value = total;
+            slot.querySelector('#grn-accepted').value = total;
+          }
+        });
+        slot.querySelector('#grn-cancel-btn')?.addEventListener('click', closeModal);
+        slot.querySelector('#grn-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          store.logGoodsReceipt({
+            poId: String(fd.get('poId') || ''),
+            inspectorName: String(fd.get('inspectorName') || ''),
+            receivedQty: Number(fd.get('receivedQty') || 0),
+            acceptedQty: Number(fd.get('acceptedQty') || 0),
+            inspectionStatus: String(fd.get('inspectionStatus') || 'Passed'),
+            notes: String(fd.get('notes') || ''),
+          });
+          closeModal();
+          rerender();
+        });
+      },
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      ${renderDataTable({
+        tableId: 'grns',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search GRN ID, PO number, or vendor...',
+        filterOptions: ['All', 'Passed', 'Partial', 'Failed'],
+        activeFilter: status,
+        rightActionsHtml: `
+          <button type="button" id="open-log-grn-btn" class="btn btn-md btn-primary">
+            ${icon('clipboard-plus', 'icon-md')}
+            <span>Log Goods Receipt</span>
+          </button>
+        `,
+        columns: [
+          {
+            header: 'GRN / PO',
+            render: (g) => `
+              <div>
+                <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(g.id)}</p>
+                <p class="font-mono text-xs text-slate-500">${escapeHtml(g.poId)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Vendor & Inspector',
+            render: (g) => `
+              <div>
+                <p class="font-medium text-slate-900">${escapeHtml(g.vendorName)}</p>
+                <p class="text-xs text-slate-500">Inspected by ${escapeHtml(g.inspectorName)} · ${formatDate(g.receivedDate)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Accepted / Received',
+            align: 'right',
+            render: (g) => `
+              <span class="font-mono text-xs text-slate-800 tabular-nums">
+                ${g.acceptedQty} / ${g.receivedQty} units
+                ${g.rejectedQty > 0 ? `<span class="block text-red-600">${g.rejectedQty} rejected</span>` : ''}
+              </span>
+            `,
+          },
+          {
+            header: 'Accepted Value',
+            align: 'right',
+            render: (g) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrency(g.acceptedValue)}</span>`,
+          },
+          {
+            header: 'QA Result',
+            render: (g) => renderStatusBadge(g.inspectionStatus),
+          },
+          {
+            header: 'Inspection Notes',
+            render: (g) => `<p class="text-xs text-slate-600" style="max-width:20rem;">${escapeHtml(g.notes)}</p>`,
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindDataTableControls(root, uiState.grns, rerender);
+      root.querySelector('#open-log-grn-btn')?.addEventListener('click', openLogGRNModal);
+    },
+  };
+}
+
+/* 6. VENDOR PERFORMANCE & POST-DEAL RATINGS */
+export function renderVendorPerformancePage({ rerender }) {
+  const { vendors, purchaseOrders, dealRatings } = store.snapshot;
+  const { search, status } = uiState.perf;
+  const q = search.trim().toLowerCase();
+
+  const completedDeals = purchaseOrders.filter((po) => po.status === 'Closed' || po.status === 'Delivered');
+
+  const vendorRatingStats = new Map();
+  for (const v of vendors) {
+    const ratings = dealRatings.filter((r) => r.vendorId === v.id);
+    if (ratings.length > 0) {
+      const avg = ratings.reduce((s, r) => s + r.overallRating, 0) / ratings.length;
+      vendorRatingStats.set(v.id, { avg: Number(avg.toFixed(1)), count: ratings.length });
+    }
+  }
+
+  const chartData = vendors.map((v) => ({
+    name: v.name.split(' ')[0],
+    onTimeRate: v.onTimeRate,
+    qualityScore: v.qualityScore,
+    invoiceAccuracy: v.invoiceAccuracy,
+  }));
+
+  const filtered = [...vendors]
+    .sort((a, b) => b.overallScore - a.overallScore)
+    .filter((v) => {
+      const matchesStatus = status === 'All' || v.status === status;
+      const matchesSearch =
+        !q || v.name.toLowerCase().includes(q) || v.category.toLowerCase().includes(q);
+      return matchesStatus && matchesSearch;
+    });
+
+  const openRatingModal = (po) => {
+    const existing = dealRatings.find((r) => r.poId === po.id);
+    const ratingsState = {
+      deliveryRating: existing?.deliveryRating ?? 5,
+      qualityRating: existing?.qualityRating ?? 5,
+      communicationRating: existing?.communicationRating ?? 5,
+      pricingRating: existing?.pricingRating ?? 5,
+    };
+
+    const refreshStarsInModal = (slot) => {
+      slot.querySelector('#star-pickers-host').innerHTML = `
+        ${renderStarPicker('deliveryRating', 'Delivery Timeliness', ratingsState.deliveryRating)}
+        ${renderStarPicker('qualityRating', 'Product / Service Quality', ratingsState.qualityRating)}
+        ${renderStarPicker('communicationRating', 'Communication & Updates', ratingsState.communicationRating)}
+        ${renderStarPicker('pricingRating', 'Pricing & Value', ratingsState.pricingRating)}
+      `;
+      const avg =
+        (ratingsState.deliveryRating +
+          ratingsState.qualityRating +
+          ratingsState.communicationRating +
+          ratingsState.pricingRating) /
+        4;
+      slot.querySelector('#rating-computed-avg').textContent = `${avg.toFixed(1)} / 5.0 ★`;
+
+      slot.querySelectorAll('[data-star-field]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const field = btn.getAttribute('data-star-field');
+          const val = Number(btn.getAttribute('data-star-value'));
+          ratingsState[field] = val;
+          refreshStarsInModal(slot);
+        });
+      });
+    };
+
+    openModal({
+      title: `Rate Vendor After Deal · ${po.id}`,
+      subtitle: `${po.vendorName} · ${po.title} (${formatCurrency(po.totalAmount)})`,
+      size: 'md',
+      bodyHtml: `
+        <form id="deal-rating-form" class="space-y-4">
+          <div id="star-pickers-host" class="space-y-2.5"></div>
+          <label class="flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+            <input name="wouldRehire" type="checkbox" ${existing?.wouldRehire ?? true ? 'checked' : ''} style="width:1rem;height:1rem;" />
+            <span>Would partner with this vendor again on future orders</span>
+          </label>
+          <div>
+            <label class="field-label">Post-Deal Feedback Summary</label>
+            <textarea name="comment" rows="3" required placeholder="Summarize shipment condition, SLA adherence, and billing accuracy..." class="textarea">${escapeHtml(existing?.comment || '')}</textarea>
+          </div>
+          <div class="flex items-center justify-between pt-3 border-t">
+            <div class="text-xs text-slate-500">
+              Computed Overall:
+              <span id="rating-computed-avg" class="font-mono font-bold text-slate-900">5.0 / 5.0 ★</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <button type="button" id="rating-cancel-btn" class="btn btn-md btn-outline">Cancel</button>
+              <button type="submit" class="btn btn-md btn-primary">Submit Deal Rating</button>
+            </div>
+          </div>
+        </form>
+      `,
+      onMount: (slot) => {
+        refreshStarsInModal(slot);
+        slot.querySelector('#rating-cancel-btn')?.addEventListener('click', closeModal);
+        slot.querySelector('#deal-rating-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          store.submitDealRating({
+            poId: po.id,
+            deliveryRating: ratingsState.deliveryRating,
+            qualityRating: ratingsState.qualityRating,
+            communicationRating: ratingsState.communicationRating,
+            pricingRating: ratingsState.pricingRating,
+            wouldRehire: Boolean(fd.get('wouldRehire')),
+            comment: String(fd.get('comment') || ''),
+          });
+          closeModal();
+          rerender();
+        });
+      },
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      <div class="card card-p5">
+        <div class="card-header">
+          <div>
+            <h2 class="section-title">Supplier SLA Comparison</h2>
+            <p class="section-subtitle">
+              Side-by-side vendor reliability across On-Time Delivery, QA Inspection, and 3-Way Match Accuracy
+            </p>
+          </div>
+        </div>
+        <div class="mt-4 h-72 w-full">
+          ${
+            chartData.length === 0
+              ? `<div class="empty-box h-full">
+                  <p class="text-sm font-medium text-slate-700">No vendor scorecard data yet</p>
+                  <p class="mt-1 text-xs text-slate-500">
+                    Registered vendors appear here to compare SLA delivery, quality, and invoice accuracy scores.
+                  </p>
+                </div>`
+              : renderBarChartSvg({
+                  data: chartData,
+                  labelKey: 'name',
+                  series: [
+                    { key: 'onTimeRate', name: 'On-Time %', color: '#2563EB' },
+                    { key: 'qualityScore', name: 'Quality %', color: '#7C3AED' },
+                    { key: 'invoiceAccuracy', name: 'Invoice Accuracy %', color: '#0F172A' },
+                  ],
+                  domainMax: 100,
+                  valueFormatter: (v) => `${v}%`,
+                })
+          }
+        </div>
+      </div>
+
+      <!-- Post-Deal Vendor Ratings Section -->
+      <div class="card card-p5 space-y-4">
+        <div class="card-header">
+          <div>
+            <h2 class="section-title">Post-Deal Vendor Ratings</h2>
+            <p class="section-subtitle">
+              Submit a 5-star vendor rating once a Purchase Order is delivered or settled. Ratings sync directly to the Vendor&apos;s Performance Overview.
+            </p>
+          </div>
+          <span class="status-badge badge-amber">
+            ${icon('award', 'icon-sm')}
+            <span>${dealRatings.length} Rated Deal${dealRatings.length === 1 ? '' : 's'}</span>
+          </span>
+        </div>
+
+        ${
+          completedDeals.length === 0
+            ? `<div class="empty-box py-8 text-sm text-slate-500">
+                No completed or delivered deals available to rate yet. Once a Purchase Order is delivered or payment is settled, you can rate the vendor here.
+              </div>`
+            : `<div class="space-y-3">
+                ${completedDeals
+                  .map((po) => {
+                    const existing = dealRatings.find((r) => r.poId === po.id);
+                    return `
+                    <div class="flex flex-col sm-flex-row gap-4 rounded-xl border p-4">
+                      <div class="space-y-1.5 min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-mono text-xs font-semibold text-blue-600">${escapeHtml(po.id)}</span>
+                          ${renderStatusBadge(po.status)}
+                          ${
+                            existing
+                              ? `<span class="status-badge badge-emerald">
+                                  ${icon('check-circle-2', 'icon-xs')}
+                                  <span>Rated ${formatDate(existing.ratedDate)}</span>
+                                </span>`
+                              : ''
+                          }
+                        </div>
+                        <p class="font-medium text-slate-900">
+                          ${escapeHtml(po.title)} · <span class="text-slate-600">${escapeHtml(po.vendorName)}</span>
+                        </p>
+                        <p class="text-xs text-slate-500 tabular-nums">
+                          Deal Value: <span class="font-mono font-semibold text-slate-800">${formatCurrency(po.totalAmount)}</span> · Target Date ${formatDate(po.expectedDeliveryDate)}
+                        </p>
+                        ${
+                          existing
+                            ? `<div class="pt-1 flex flex-wrap items-center gap-3">
+                                ${renderStarDisplay(existing.overallRating, 'sm')}
+                                ${
+                                  existing.comment
+                                    ? `<span class="inline-flex items-center gap-1 text-xs text-slate-600">
+                                        ${icon('message-square-text', 'icon-sm')}
+                                        <span>&ldquo;${escapeHtml(existing.comment)}&rdquo;</span>
+                                      </span>`
+                                    : ''
+                                }
+                              </div>`
+                            : ''
+                        }
+                      </div>
+                      <button
+                        type="button"
+                        data-rate-po="${escapeHtml(po.id)}"
+                        class="btn btn-md ${existing ? 'btn-outline' : 'btn-gradient'} shrink-0"
+                      >
+                        ${icon('star', 'icon-sm')}
+                        <span>${existing ? 'Update Deal Rating' : 'Rate Vendor After Deal'}</span>
+                      </button>
+                    </div>
+                  `;
+                  })
+                  .join('')}
+              </div>`
+        }
+      </div>
+
+      ${renderDataTable({
+        tableId: 'perf',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search vendor scorecard...',
+        filterOptions: ['All', 'Active', 'Under Review', 'Suspended'],
+        activeFilter: status,
+        columns: [
+          {
+            header: 'Vendor',
+            render: (v) => `
+              <div>
+                <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(v.category)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'On-Time Delivery',
+            align: 'right',
+            render: (v) => `<span class="font-mono tabular-nums">${v.onTimeRate}%</span>`,
+          },
+          {
+            header: 'QA Pass Rate',
+            align: 'right',
+            render: (v) => `<span class="font-mono tabular-nums">${v.qualityScore}%</span>`,
+          },
+          {
+            header: 'Invoice Accuracy',
+            align: 'right',
+            render: (v) => `<span class="font-mono tabular-nums">${v.invoiceAccuracy}%</span>`,
+          },
+          {
+            header: 'Deal Rating',
+            render: (v) => {
+              const stats = vendorRatingStats.get(v.id);
+              return stats
+                ? `<div class="flex items-center gap-1.5">${renderStarDisplay(stats.avg, 'sm')}<span class="text-xs text-slate-400">(${stats.count})</span></div>`
+                : `<span class="text-xs text-slate-400">Not rated</span>`;
+            },
+          },
+          {
+            header: 'Composite Score',
+            align: 'right',
+            render: (v) => `<span class="font-mono font-bold text-blue-700 tabular-nums">${v.overallScore}/100</span>`,
+          },
+          {
+            header: 'Standing',
+            render: (v) => renderStatusBadge(v.status),
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindChartTooltips(root);
+      bindDataTableControls(root, uiState.perf, rerender);
+      root.querySelectorAll('[data-rate-po]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const po = purchaseOrders.find((p) => p.id === btn.getAttribute('data-rate-po'));
+          if (po) openRatingModal(po);
+        });
+      });
+    },
+  };
+}
+
+/* 7. INVOICE MANAGEMENT & 3-WAY MATCH */
+export function renderInvoiceManagementPage({ rerender }) {
+  const { invoices } = store.snapshot;
+  const { search, status } = uiState.invoices;
+  const q = search.trim().toLowerCase();
+
+  const filtered = invoices.filter((inv) => {
+    const matchesStatus = status === 'All' || inv.status === status;
+    const matchesSearch =
+      !q ||
+      inv.invoiceNumber.toLowerCase().includes(q) ||
+      inv.poId.toLowerCase().includes(q) ||
+      inv.vendorName.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openInvoiceReviewModal = (inv) => {
+    openModal({
+      title: `Invoice Review · ${inv.invoiceNumber}`,
+      subtitle: `${inv.vendorName} · Submitted ${formatDate(inv.submittedDate)}`,
+      size: 'xl',
+      bodyHtml: `
+        <div class="space-y-5">
+          ${renderThreeWayMatchCard(inv)}
+          ${
+            inv.notes
+              ? `<div class="rounded-lg border bg-white p-3.5 text-xs text-slate-700">
+                  <span class="font-semibold text-slate-900">Notes: </span>${escapeHtml(inv.notes)}
+                </div>`
+              : ''
+          }
+          ${
+            inv.rejectionReason
+              ? `<div class="alert alert-red">
+                  <span><span class="font-semibold">Rejection Reason: </span>${escapeHtml(inv.rejectionReason)}</span>
+                </div>`
+              : ''
+          }
+          ${
+            ['Submitted', 'Under Review'].includes(inv.status)
+              ? `<div id="inv-action-bar" class="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+                  <button type="button" id="inv-reject-start-btn" class="btn btn-md btn-danger-soft">
+                    ${icon('x-circle', 'icon-md')}
+                    <span>Reject Invoice</span>
+                  </button>
+                  <button type="button" id="inv-approve-btn" class="btn btn-md btn-emerald">
+                    ${icon('check-circle-2', 'icon-md')}
+                    <span>Approve for Payment</span>
+                  </button>
+                </div>
+                <form id="inv-reject-form" class="space-y-3 border-t pt-4 hidden">
+                  <label class="field-label">Rejection Reason (sent to Vendor Portal)</label>
+                  <textarea id="inv-reject-reason" rows="3" required placeholder="Explain quantity or price discrepancy against PO / GRN..." class="textarea"></textarea>
+                  <div class="flex justify-end gap-3">
+                    <button type="button" id="inv-reject-back" class="btn btn-md btn-outline">Back</button>
+                    <button type="submit" class="btn btn-md btn-danger">Confirm Rejection</button>
+                  </div>
+                </form>`
+              : ''
+          }
+        </div>
+      `,
+      onMount: (slot) => {
+        slot.querySelector('#inv-approve-btn')?.addEventListener('click', () => {
+          store.reviewInvoice(inv.id, 'Approved');
+          closeModal();
+          rerender();
+        });
+        slot.querySelector('#inv-reject-start-btn')?.addEventListener('click', () => {
+          slot.querySelector('#inv-action-bar').classList.add('hidden');
+          slot.querySelector('#inv-reject-form').classList.remove('hidden');
+        });
+        slot.querySelector('#inv-reject-back')?.addEventListener('click', () => {
+          slot.querySelector('#inv-reject-form').classList.add('hidden');
+          slot.querySelector('#inv-action-bar').classList.remove('hidden');
+        });
+        slot.querySelector('#inv-reject-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const reason = slot.querySelector('#inv-reject-reason').value.trim();
+          if (!reason) return;
+          store.reviewInvoice(inv.id, 'Rejected', reason);
+          closeModal();
+          rerender();
+        });
+      },
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      ${renderDataTable({
+        tableId: 'invoices',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search invoice #, PO #, or vendor...',
+        filterOptions: ['All', 'Under Review', 'Approved', 'Rejected', 'Paid'],
+        activeFilter: status,
+        columns: [
+          {
+            header: 'Invoice / PO',
+            render: (inv) => `
+              <div>
+                <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(inv.invoiceNumber)}</p>
+                <p class="font-mono text-xs text-slate-500">${escapeHtml(inv.poId)} · ${escapeHtml(inv.grnId || 'No GRN')}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Vendor',
+            render: (inv) => `
+              <div>
+                <p class="font-medium text-slate-900">${escapeHtml(inv.vendorName)}</p>
+                <p class="text-xs text-slate-500">Due ${formatDate(inv.dueDate)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'PO / GRN Value',
+            align: 'right',
+            render: (inv) => `
+              <div class="font-mono text-xs tabular-nums">
+                <p class="text-slate-900">PO: ${formatCurrencyExact(inv.poAmount)}</p>
+                <p class="text-slate-500">GRN: ${inv.grnId ? formatCurrencyExact(inv.grnAmount) : 'Pending'}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Billed Total',
+            align: 'right',
+            render: (inv) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrencyExact(inv.billedAmount)}</span>`,
+          },
+          {
+            header: '3-Way Match',
+            render: (inv) => renderStatusBadge(inv.matchStatus),
+          },
+          {
+            header: 'Approval Status',
+            render: (inv) => renderStatusBadge(inv.status),
+          },
+          {
+            header: 'Inspect',
+            align: 'right',
+            render: (inv) => `
+              <button type="button" data-review-inv="${escapeHtml(inv.id)}" class="btn btn-sm btn-outline font-semibold">
+                ${icon('file-search', 'icon-sm')}
+                <span>3-Way Match</span>
+              </button>
+            `,
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindDataTableControls(root, uiState.invoices, rerender);
+      root.querySelectorAll('[data-review-inv]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const inv = invoices.find((i) => i.id === btn.getAttribute('data-review-inv'));
+          if (inv) openInvoiceReviewModal(inv);
+        });
+      });
+    },
+  };
+}
+
+/* 8. PAYMENT MANAGEMENT */
+export function renderPaymentManagementPage({ rerender }) {
+  const { payments } = store.snapshot;
+  const { search, status } = uiState.payments;
+  const q = search.trim().toLowerCase();
+
+  const totalPending = payments.filter((p) => p.status !== 'Paid').reduce((s, p) => s + p.amount, 0);
+  const totalOverdue = payments.filter((p) => p.status === 'Overdue').reduce((s, p) => s + p.amount, 0);
+  const totalSettled = payments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0);
+
+  const filtered = payments.filter((p) => {
+    const matchesStatus = status === 'All' || p.status === status;
+    const matchesSearch =
+      !q ||
+      p.invoiceNumber.toLowerCase().includes(q) ||
+      p.vendorName.toLowerCase().includes(q) ||
+      p.referenceCode.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openSettleModal = (payment) => {
+    const defaultRef = `SETTLE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+    openModal({
+      title: `Release Payment · ${payment.invoiceNumber}`,
+      subtitle: `${payment.vendorName} · ${formatCurrencyExact(payment.amount)}`,
+      size: 'md',
+      bodyHtml: `
+        <form id="settle-form" class="space-y-4">
+          <div>
+            <label class="field-label">Payment Method</label>
+            <select name="method" class="select">
+              <option value="ACH Transfer" ${payment.method === 'ACH Transfer' ? 'selected' : ''}>ACH Transfer</option>
+              <option value="Wire Transfer" ${payment.method === 'Wire Transfer' ? 'selected' : ''}>Wire Transfer</option>
+              <option value="Corporate Card" ${payment.method === 'Corporate Card' ? 'selected' : ''}>Corporate Card</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Treasury Reference Code</label>
+            <input name="referenceCode" type="text" required value="${escapeHtml(defaultRef)}" class="input font-mono" />
+          </div>
+          <div class="modal-footer">
+            <button type="button" id="settle-cancel-btn" class="btn btn-md btn-outline">Cancel</button>
+            <button type="submit" class="btn btn-md btn-emerald">Confirm Settlement</button>
+          </div>
+        </form>
+      `,
+      onMount: (slot) => {
+        slot.querySelector('#settle-cancel-btn')?.addEventListener('click', closeModal);
+        slot.querySelector('#settle-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          store.markPaymentPaid(
+            payment.id,
+            String(fd.get('method') || 'ACH Transfer'),
+            String(fd.get('referenceCode') || defaultRef)
+          );
+          closeModal();
+          rerender();
+        });
+      },
+    });
+  };
+
+  const html = `
+    <div class="space-y-6">
+      <div class="grid grid-cols-1 sm-grid-3 gap-4">
+        ${renderStatCard({
+          title: 'Pending Disbursements',
+          value: formatCurrency(totalPending),
+          subtitle: 'Approved invoices awaiting release',
+          iconName: 'clock',
+          accent: 'blue',
+        })}
+        ${renderStatCard({
+          title: 'Overdue Balance',
+          value: formatCurrency(totalOverdue),
+          subtitle: 'Requires immediate treasury action',
+          iconName: 'credit-card',
+          accent: 'red',
+        })}
+        ${renderStatCard({
+          title: 'Settled This Cycle',
+          value: formatCurrency(totalSettled),
+          subtitle: 'Completed vendor payouts',
+          iconName: 'dollar-sign',
+          accent: 'emerald',
+        })}
+      </div>
+
+      ${renderDataTable({
+        tableId: 'payments',
+        data: filtered,
+        searchQuery: search,
+        searchPlaceholder: 'Search payment, invoice #, or vendor...',
+        filterOptions: ['All', 'Scheduled', 'Overdue', 'Paid'],
+        activeFilter: status,
+        columns: [
+          {
+            header: 'Payment / Invoice',
+            render: (p) => `
+              <div>
+                <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(p.id)}</p>
+                <p class="font-mono text-xs text-slate-500">${escapeHtml(p.invoiceNumber)}</p>
+              </div>
+            `,
+          },
+          {
+            header: 'Vendor',
+            render: (p) => `
+              <div>
+                <p class="font-medium text-slate-900">${escapeHtml(p.vendorName)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(p.method)} · <span class="font-mono">${escapeHtml(p.referenceCode)}</span></p>
+              </div>
+            `,
+          },
+          {
+            header: 'Due / Paid Date',
+            render: (p) => `
+              <div>
+                <p class="text-slate-800 tabular-nums">Due ${formatDate(p.dueDate)}</p>
+                ${p.paidDate ? `<p class="text-xs text-emerald-700 tabular-nums">Paid ${formatDate(p.paidDate)}</p>` : ''}
+              </div>
+            `,
+          },
+          {
+            header: 'Amount',
+            align: 'right',
+            render: (p) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrencyExact(p.amount)}</span>`,
+          },
+          {
+            header: 'Status',
+            render: (p) => renderStatusBadge(p.status),
+          },
+          {
+            header: 'Settlement',
+            align: 'right',
+            render: (p) =>
+              p.status !== 'Paid'
+                ? `<button type="button" data-pay-id="${escapeHtml(p.id)}" class="btn btn-sm btn-primary">
+                    ${icon('check-circle-2', 'icon-sm')}
+                    <span>Release Payment</span>
+                  </button>`
+                : `<span class="text-xs font-medium text-slate-400">Settled</span>`,
+          },
+        ],
+      })}
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindDataTableControls(root, uiState.payments, rerender);
+      root.querySelectorAll('[data-pay-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = payments.find((item) => item.id === btn.getAttribute('data-pay-id'));
+          if (p) openSettleModal(p);
+        });
+      });
+    },
+  };
+}
+
+/* 9. REPORTS & ANALYTICS */
+const PIE_COLORS = ['#2563EB', '#7C3AED', '#0F172A', '#16A34A', '#D97706', '#0284C7'];
+
+export function renderReportsAnalyticsPage() {
+  const { vendors, invoices, purchaseOrders } = store.snapshot;
+
+  const categorySpend = vendors.reduce((acc, v) => {
+    acc[v.category] = (acc[v.category] || 0) + v.totalSpend;
+    return acc;
+  }, {});
+  const pieData = Object.entries(categorySpend).map(([name, value]) => ({ name, value }));
+
+  const matchedCount = invoices.filter((i) => i.matchStatus === 'Matched').length;
+  const matchRate = invoices.length ? Math.round((matchedCount / invoices.length) * 100) : 100;
+  const avgScore = vendors.length
+    ? Math.round(vendors.reduce((s, v) => s + v.overallScore, 0) / vendors.length)
+    : 0;
+  const totalCommitted = purchaseOrders.reduce((s, po) => s + po.totalAmount, 0);
+
+  const html = `
+    <div class="space-y-6">
+      <div class="card card-p5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="section-title">Executive Procurement &amp; AP Analytics</h2>
+          <p class="section-subtitle">
+            Spend concentration, monthly procurement volume, and automated 3-way match compliance
+          </p>
+        </div>
+        <button type="button" id="export-csv-btn" class="btn btn-md btn-primary">
+          ${icon('download', 'icon-md')}
+          <span>Export CSV Report</span>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm-grid-3 gap-4">
+        <div class="card card-p5">
+          <p class="text-xs font-medium text-slate-500">Active PO Committed Spend</p>
+          <p class="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">${formatCurrency(totalCommitted)}</p>
+          <p class="mt-1 text-xs text-slate-500">Across ${purchaseOrders.length} tracked orders</p>
+        </div>
+        <div class="card card-p5">
+          <p class="text-xs font-medium text-slate-500">3-Way Match Compliance</p>
+          <p class="mt-2 font-display text-2xl font-bold text-blue-600 tabular-nums">${matchRate}%</p>
+          <p class="mt-1 text-xs text-slate-500">${matchedCount} of ${invoices.length} invoices matched cleanly</p>
+        </div>
+        <div class="card card-p5">
+          <p class="text-xs font-medium text-slate-500">Portfolio Vendor Score</p>
+          <p class="mt-2 font-display text-2xl font-bold text-purple-600 tabular-nums">${avgScore} / 100</p>
+          <p class="mt-1 text-xs text-slate-500">Weighted supplier composite</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg-grid-12 gap-6">
+        <div class="card card-p5 lg-col-span-7">
+          <h3 class="section-title">Monthly Procurement Spend Volume</h3>
+          <p class="section-subtitle mb-4">6-month invoiced and committed spend (USD)</p>
+          <div class="h-72 w-full">
+            ${
+              MONTHLY_PERFORMANCE_SERIES.length === 0
+                ? `<div class="empty-box h-full">
+                    <p class="text-sm font-medium text-slate-700">No monthly spend history yet</p>
+                    <p class="mt-1 text-xs text-slate-500">
+                      Procurement spend volume will populate as purchase orders and invoices are processed.
+                    </p>
+                  </div>`
+                : renderBarChartSvg({
+                    data: MONTHLY_PERFORMANCE_SERIES,
+                    labelKey: 'month',
+                    series: [{ key: 'spend', name: 'Monthly Spend', color: '#2563EB' }],
+                    domainMax: 'auto',
+                    valueFormatter: (v) => formatCurrency(v),
+                  })
+            }
+          </div>
+        </div>
+
+        <div class="card card-p5 lg-col-span-5">
+          <h3 class="section-title">Spend by Procurement Category</h3>
+          <p class="section-subtitle mb-4">YTD supplier allocation</p>
+          ${
+            pieData.length === 0
+              ? `<div class="empty-box h-56">
+                  <p class="text-sm font-medium text-slate-700">No category spend data yet</p>
+                  <p class="mt-1 text-xs text-slate-500">
+                    Registered vendors visualize spend distribution by procurement category.
+                  </p>
+                </div>`
+              : `<div class="h-56 w-full flex items-center justify-center">
+                  ${renderDonutChartSvg({
+                    data: pieData,
+                    colors: PIE_COLORS,
+                    valueFormatter: (v) => formatCurrency(v),
+                  })}
+                </div>
+                <div class="mt-2 grid grid-cols-2 gap-2 text-xs">
+                  ${pieData
+                    .map(
+                      (entry, idx) => `
+                    <div class="flex items-center gap-2 truncate">
+                      <span style="width:0.625rem;height:0.625rem;flex-shrink:0;border-radius:0.125rem;background-color:${PIE_COLORS[idx % PIE_COLORS.length]};"></span>
+                      <span class="truncate text-slate-600">${escapeHtml(entry.name)}</span>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+
+  return {
+    html,
+    bind: (root) => {
+      bindChartTooltips(root);
+      root.querySelector('#export-csv-btn')?.addEventListener('click', () => {
+        downloadCsv(
+          'vendor-performance-report.csv',
+          [
+            'Vendor ID',
+            'Vendor Name',
+            'Category',
+            'On-Time %',
+            'Quality %',
+            'Invoice Accuracy %',
+            'Overall Score',
+            'YTD Spend',
+          ],
+          vendors.map((v) => [
+            v.id,
+            v.name,
+            v.category,
+            v.onTimeRate,
+            v.qualityScore,
+            v.invoiceAccuracy,
+            v.overallScore,
+            v.totalSpend,
+          ])
+        );
+        store.addToast({
+          type: 'success',
+          title: 'Analytics report exported',
+          description: 'Downloaded vendor-performance-report.csv',
+        });
+      });
+    },
+  };
+}

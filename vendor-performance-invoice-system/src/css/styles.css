@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-sans: "Public Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -64,63 +66,65 @@
   --shadow-2xl: 0 25px 50px -12px rgba(0, 0, 0, 0.45);
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 
-html {
-  font-family: var(--font-sans);
-  scroll-behavior: smooth;
-  line-height: 1.5;
-  -webkit-text-size-adjust: 100%;
-}
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
 
-body {
-  margin: 0;
-  background-color: var(--slate-50);
-  color: var(--navy-900);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+  body {
+    margin: 0;
+    background-color: var(--slate-50);
+    color: var(--navy-900);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-body::selection,
-*::selection {
-  background-color: rgba(37, 99, 235, 0.15);
-  color: var(--blue-900);
-}
+  body::selection,
+  *::selection {
+    background-color: rgba(37, 99, 235, 0.15);
+    color: var(--blue-900);
+  }
 
-h1,
-h2,
-h3,
-h4,
-p,
-dl,
-dt,
-dd,
-ul {
-  margin: 0;
-}
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  dl,
+  dt,
+  dd,
+  ul {
+    margin: 0;
+  }
 
-ul {
-  padding: 0;
-  list-style: none;
-}
+  ul {
+    padding: 0;
+    list-style: none;
+  }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-}
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
 
-button {
-  cursor: pointer;
-  border: none;
-  background: none;
-  padding: 0;
+  button {
+    cursor: pointer;
+    border: none;
+    background: none;
+    padding: 0;
+  }
 }
 
 .font-display {
@@ -149,20 +153,23 @@ button {
   display: none !important;
 }
 
-/* Icons */
+/* Icons (Font Awesome) */
 .icon {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  line-height: 1;
   vertical-align: middle;
 }
 
-.icon-xs { width: 0.75rem; height: 0.75rem; }
-.icon-sm { width: 0.875rem; height: 0.875rem; }
-.icon-md { width: 1rem; height: 1rem; }
-.icon-lg { width: 1.25rem; height: 1.25rem; }
-.icon-xl { width: 1.5rem; height: 1.5rem; }
-.icon-2xl { width: 1.75rem; height: 1.75rem; }
-.icon-3xl { width: 3rem; height: 3rem; }
+.icon-xs { font-size: 0.75rem; width: 0.75rem; height: 0.75rem; }
+.icon-sm { font-size: 0.875rem; width: 0.875rem; height: 0.875rem; }
+.icon-md { font-size: 0.95rem; width: 1rem; height: 1rem; }
+.icon-lg { font-size: 1.125rem; width: 1.25rem; height: 1.25rem; }
+.icon-xl { font-size: 1.375rem; width: 1.5rem; height: 1.5rem; }
+.icon-2xl { font-size: 1.625rem; width: 1.75rem; height: 1.75rem; }
+.icon-3xl { font-size: 2.5rem; width: 3rem; height: 3rem; }
 
 /* Brand Logo */
 .brand-logo {
@@ -1324,11 +1331,11 @@ button {
 .chart-box-tall { height: 20rem; }
 .chart-box-donut { height: 14rem; }
 
-.chart-svg {
-  width: 100%;
-  height: 100%;
+.chart-svg,
+.chart-canvas {
+  width: 100% !important;
+  height: 100% !important;
   display: block;
-  overflow: visible;
 }
 
 .chart-tooltip {

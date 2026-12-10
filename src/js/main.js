@@ -1,3 +1,4 @@
+import '@fortawesome/fontawesome-free/css/all.min.css';
 import { renderToasts } from './components.js';
 import { renderDashboardShell } from './layout.js';
 import { renderLoginPage, renderUnauthorizedPage } from './pages/auth.js';

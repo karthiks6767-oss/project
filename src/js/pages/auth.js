@@ -1,4 +1,4 @@
-import { closeModal, openModal, renderBrandLogo } from '../components.js';
+import { bindThemeToggles, closeModal, openModal, renderBrandLogo, renderThemeToggle } from '../components.js';
 import { DEMO_CREDENTIALS, MEDIA_ASSETS, VENDOR_DEMO_ACCOUNTS } from '../data.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
@@ -99,6 +99,9 @@ export function renderLoginPage(routeState, navigate) {
 
       <!-- Right Authentication Form -->
       <div class="login-form-panel">
+        <div class="login-theme-corner">
+          ${renderThemeToggle()}
+        </div>
         <div class="login-form-box">
           <div class="login-mobile-brand">
             ${renderBrandLogo('dark')}
@@ -298,6 +301,8 @@ export function renderLoginPage(routeState, navigate) {
     </div>
   `;
 
+  bindThemeToggles(app, () => renderLoginPage(routeState, navigate));
+
   document.getElementById('login-hero-img')?.addEventListener('error', () => {
     loginState.imageFailed = true;
     renderLoginPage(routeState, navigate);
@@ -428,17 +433,23 @@ export function renderLoginPage(routeState, navigate) {
             <div>
               <label class="field-label">Supply Category</label>
               <select name="category" class="select">
-                <option>Logistics &amp; Freight</option>
-                <option>IT &amp; Cloud Services</option>
+                <option>Industrial &amp; Logistics</option>
+                <option>Wholesale &amp; Trading</option>
+                <option>Manufacturing &amp; Assembly</option>
                 <option>Hardware &amp; Equipment</option>
-                <option>Facilities Management</option>
-                <option>Workplace &amp; Supplies</option>
+                <option>Precision Components</option>
                 <option>Packaging &amp; Supply</option>
+                <option>Logistics &amp; Distribution</option>
+                <option>Facilities &amp; Services</option>
               </select>
             </div>
             <div>
               <label class="field-label">Primary Contact Name</label>
               <input name="contactName" type="text" required class="input" />
+            </div>
+            <div>
+              <label class="field-label">Location (City)</label>
+              <input name="location" type="text" required placeholder="e.g., Bengaluru" class="input" />
             </div>
             <div>
               <label class="field-label">Corporate Email</label>
@@ -449,7 +460,7 @@ export function renderLoginPage(routeState, navigate) {
               <input name="phone" type="text" required class="input" />
             </div>
             <div>
-              <label class="field-label">Tax ID / EIN</label>
+              <label class="field-label">GSTIN / Tax ID</label>
               <input name="taxId" type="text" required class="input font-mono" />
             </div>
             <div>
@@ -461,7 +472,7 @@ export function renderLoginPage(routeState, navigate) {
                 <option value="Net 60">Net 60</option>
               </select>
             </div>
-            <div>
+            <div class="sm-col-span-2">
               <label class="field-label">Account Password</label>
               <input name="password" type="password" required minlength="6" placeholder="Min. 6 characters" class="input" />
             </div>
@@ -483,8 +494,9 @@ export function renderLoginPage(routeState, navigate) {
           const fd = new FormData(ev.target);
           const payload = {
             companyName: String(fd.get('companyName') || ''),
-            category: String(fd.get('category') || 'Logistics & Freight'),
+            category: String(fd.get('category') || 'Industrial & Logistics'),
             contactName: String(fd.get('contactName') || ''),
+            location: String(fd.get('location') || 'Bengaluru'),
             email: String(fd.get('email') || ''),
             phone: String(fd.get('phone') || ''),
             taxId: String(fd.get('taxId') || ''),

@@ -87,26 +87,29 @@ public class ProcurementService {
         int maxNum = vendorRepo.findAll().stream()
                 .mapToInt(v -> {
                     try {
-                        return Integer.parseInt(v.getId().replace("VND-", ""));
+                        return Integer.parseInt(v.getId().replaceAll("[^0-9]", ""));
                     } catch (Exception e) {
-                        return 100;
+                        return 8;
                     }
                 })
                 .max()
-                .orElse(100);
-        String nextVendorId = "VND-" + (maxNum + 1);
+                .orElse(8);
+        String nextVendorId = String.format("V%03d", Math.max(9, maxNum + 1));
         String today = LocalDate.now().toString();
+        String companyName = input.getOrDefault("companyName", "").trim();
 
         Vendor vendor = new Vendor();
         vendor.setId(nextVendorId);
-        vendor.setName(input.getOrDefault("companyName", "").trim());
-        vendor.setCategory(input.getOrDefault("category", "Logistics & Freight"));
+        vendor.setName(companyName);
+        vendor.setShortName(companyName);
+        vendor.setCategory(input.getOrDefault("category", "Industrial & Logistics"));
         vendor.setContactName(input.getOrDefault("contactName", "").trim());
+        vendor.setLocation(input.getOrDefault("location", "Bengaluru").trim());
         vendor.setEmail(email);
         vendor.setPhone(input.getOrDefault("phone", "").trim());
         vendor.setAddress(input.getOrDefault("address", "").trim());
         String taxId = input.getOrDefault("taxId", "").trim();
-        vendor.setTaxId(taxId.isEmpty() ? "Pending EIN" : taxId);
+        vendor.setTaxId(taxId.isEmpty() ? "Pending GSTIN" : taxId);
         vendor.setPaymentTerms(input.getOrDefault("paymentTerms", "Net 30"));
         vendor.setBankAccountMasked("•••• 0000 (Pending Setup)");
         vendor.setStatus("Under Review");
@@ -114,7 +117,7 @@ public class ProcurementService {
         vendorRepo.save(vendor);
 
         UserAccount account = new UserAccount();
-        account.setId("USR-VENDOR-" + nextVendorId.replace("VND-", ""));
+        account.setId("USR-VENDOR-" + nextVendorId);
         account.setName(vendor.getContactName());
         account.setEmail(email);
         account.setPasswordHash(passwordEncoder.encode(input.getOrDefault("password", "")));
@@ -161,9 +164,13 @@ public class ProcurementService {
             v.setJoinedDate(LocalDate.now().toString());
             return v;
         });
-        if (updates.getName() != null) vendor.setName(updates.getName());
+        if (updates.getName() != null) {
+            vendor.setName(updates.getName());
+            vendor.setShortName(updates.getShortName() != null ? updates.getShortName() : updates.getName());
+        }
         if (updates.getCategory() != null) vendor.setCategory(updates.getCategory());
         if (updates.getContactName() != null) vendor.setContactName(updates.getContactName());
+        if (updates.getLocation() != null) vendor.setLocation(updates.getLocation());
         if (updates.getEmail() != null) vendor.setEmail(updates.getEmail());
         if (updates.getPhone() != null) vendor.setPhone(updates.getPhone());
         if (updates.getAddress() != null) vendor.setAddress(updates.getAddress());
@@ -185,12 +192,22 @@ public class ProcurementService {
         double total = input.getItems().stream()
                 .mapToDouble(item -> item.getQuantity() * item.getUnitPrice())
                 .sum();
-        String nextId = "PO-2026-" + (409 + poRepo.count());
+        int maxPo = poRepo.findAll().stream()
+                .mapToInt(po -> {
+                    try {
+                        return Integer.parseInt(po.getId().replaceAll("[^0-9]", ""));
+                    } catch (Exception e) {
+                        return 1031;
+                    }
+                })
+                .max()
+                .orElse(1031);
+        String nextId = "PO" + Math.max(1032, maxPo + 1);
         input.setId(nextId);
         input.setVendorName(vendor.getName());
         input.setTotalAmount(total);
         input.setIssueDate(LocalDate.now().toString());
-        input.setStatus("Pending Response");
+        input.setStatus("Pending");
         return poRepo.save(input);
     }
 
@@ -199,19 +216,20 @@ public class ProcurementService {
         PurchaseOrder po = poRepo.findById(poId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "PO not found"));
         String today = LocalDate.now().toString();
-        po.setStatus(decision);
+        String mappedStatus = "Accepted".equals(decision) ? "Processing" : decision;
+        po.setStatus(mappedStatus);
         po.setVendorResponseNote(note);
         po.setRespondedAt(today);
         poRepo.save(po);
 
         if ("Accepted".equals(decision) && deliveryRepo.findByPoId(poId).isEmpty()) {
             Delivery del = new Delivery();
-            del.setId("DEL-" + (905 + deliveryRepo.count()));
+            del.setId("DEL-" + poId.replaceAll("[^0-9]", ""));
             del.setPoId(poId);
             del.setVendorId(po.getVendorId());
             del.setVendorName(po.getVendorName());
-            del.setCarrier("Apex Dedicated Fleet");
-            del.setTrackingNumber("TRK-" + (10000000 + new Random().nextInt(89999999)));
+            del.setCarrier("BlueDart Surface Freight");
+            del.setTrackingNumber("BD-" + (1000000 + new Random().nextInt(8999999)));
             del.setDispatchDate(today);
             del.setEstimatedArrival(po.getExpectedDeliveryDate());
             del.setStatus("Scheduled");
@@ -243,7 +261,7 @@ public class ProcurementService {
 
         Delivery del = deliveryRepo.findByPoId(poId).orElseGet(() -> {
             Delivery created = new Delivery();
-            created.setId("DEL-" + (905 + deliveryRepo.count()));
+            created.setId("DEL-" + poId.replaceAll("[^0-9]", ""));
             created.setPoId(poId);
             created.setVendorId(po.getVendorId());
             created.setVendorName(po.getVendorName());
@@ -286,7 +304,17 @@ public class ProcurementService {
         double unitAvg = orderedQty > 0 ? po.getTotalAmount() / orderedQty : po.getTotalAmount();
         double acceptedValue = Math.round(input.getAcceptedQty() * unitAvg);
 
-        input.setId("GRN-" + (306 + grnRepo.count()));
+        int maxGrn = grnRepo.findAll().stream()
+                .mapToInt(g -> {
+                    try {
+                        return Integer.parseInt(g.getId().replaceAll("[^0-9]", ""));
+                    } catch (Exception e) {
+                        return 1028;
+                    }
+                })
+                .max()
+                .orElse(1028);
+        input.setId("GRN-" + Math.max(1029, maxGrn + 1));
         input.setVendorId(po.getVendorId());
         input.setVendorName(po.getVendorName());
         input.setReceivedDate(LocalDate.now().toString());
@@ -297,6 +325,17 @@ public class ProcurementService {
 
         po.setStatus("Delivered");
         poRepo.save(po);
+
+        if (!"Failed".equalsIgnoreCase(input.getInspectionStatus())) {
+            deliveryRepo.findByPoId(po.getId()).ifPresent(del -> {
+                del.setStatus("Delivered");
+                if (del.getDeliveredDate() == null) {
+                    del.setDeliveredDate(LocalDate.now().toString());
+                }
+                del.setDelayReason(null);
+                deliveryRepo.save(del);
+            });
+        }
 
         for (Invoice inv : invoiceRepo.findByPoId(po.getId())) {
             inv.setGrnId(saved.getId());
@@ -325,7 +364,21 @@ public class ProcurementService {
             matchStatus = matched ? "Matched" : "Variance Detected";
         }
 
-        input.setId("INV-" + (5013 + invoiceRepo.count()));
+        int maxInv = invoiceRepo.findAll().stream()
+                .mapToInt(i -> {
+                    try {
+                        return Integer.parseInt(i.getId().replaceAll("[^0-9]", ""));
+                    } catch (Exception e) {
+                        return 507;
+                    }
+                })
+                .max()
+                .orElse(507);
+        String nextInvId = "INV" + Math.max(508, maxInv + 1);
+        input.setId(nextInvId);
+        if (input.getInvoiceNumber() == null || input.getInvoiceNumber().isBlank()) {
+            input.setInvoiceNumber(nextInvId);
+        }
         input.setVendorId(po.getVendorId());
         input.setVendorName(po.getVendorName());
         input.setSubmittedDate(LocalDate.now().toString());
@@ -345,20 +398,44 @@ public class ProcurementService {
         inv.setRejectionReason("Rejected".equals(decision) ? reason : null);
         invoiceRepo.save(inv);
 
-        if ("Approved".equals(decision) && !paymentRepo.existsByInvoiceId(invoiceId)) {
-            Payment pay = new Payment();
-            pay.setId("PAY-" + (705 + paymentRepo.count()));
-            pay.setInvoiceId(inv.getId());
-            pay.setInvoiceNumber(inv.getInvoiceNumber());
-            pay.setPoId(inv.getPoId());
-            pay.setVendorId(inv.getVendorId());
-            pay.setVendorName(inv.getVendorName());
-            pay.setAmount(inv.getBilledAmount());
-            pay.setDueDate(inv.getDueDate());
-            pay.setMethod("ACH Transfer");
-            pay.setReferenceCode("ACH-" + LocalDate.now().getYear() + "-" + (1000 + new Random().nextInt(9000)));
-            pay.setStatus("Scheduled");
-            paymentRepo.save(pay);
+        Optional<Payment> existingPay = paymentRepo.findByInvoiceId(invoiceId);
+        if ("Approved".equals(decision)) {
+            if (existingPay.isPresent()) {
+                Payment p = existingPay.get();
+                if (!"Paid".equals(p.getStatus())) {
+                    p.setAmount(inv.getBilledAmount());
+                    p.setStatus("Pending");
+                    paymentRepo.save(p);
+                }
+            } else {
+                int maxPay = paymentRepo.findAll().stream()
+                        .mapToInt(p -> {
+                            try {
+                                return Integer.parseInt(p.getId().replaceAll("[^0-9]", ""));
+                            } catch (Exception e) {
+                                return 207;
+                            }
+                        })
+                        .max()
+                        .orElse(207);
+                Payment pay = new Payment();
+                pay.setId("PAY" + Math.max(208, maxPay + 1));
+                pay.setInvoiceId(inv.getId());
+                pay.setInvoiceNumber(inv.getInvoiceNumber());
+                pay.setPoId(inv.getPoId());
+                pay.setVendorId(inv.getVendorId());
+                pay.setVendorName(inv.getVendorName());
+                pay.setAmount(inv.getBilledAmount());
+                pay.setDueDate(inv.getDueDate());
+                pay.setMethod("NEFT / RTGS");
+                pay.setReferenceCode("UTR-" + LocalDate.now().getYear() + "-" + (1000 + new Random().nextInt(9000)));
+                pay.setStatus("Pending");
+                paymentRepo.save(pay);
+            }
+        } else if ("Rejected".equals(decision) && existingPay.isPresent()) {
+            Payment p = existingPay.get();
+            p.setStatus("Rejected");
+            paymentRepo.save(p);
         }
         return inv;
     }
@@ -370,6 +447,14 @@ public class ProcurementService {
         Payment pay = paymentRepo.findById(paymentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment not found"));
         boolean alreadyPaid = "Paid".equals(pay.getStatus());
+
+        double settledAmount = pay.getAmount();
+        if (settledAmount <= 0) {
+            settledAmount = invoiceRepo.findById(pay.getInvoiceId())
+                    .map(Invoice::getBilledAmount)
+                    .orElse(0.0);
+            pay.setAmount(settledAmount);
+        }
 
         pay.setStatus("Paid");
         pay.setPaidDate(LocalDate.now().toString());
@@ -387,8 +472,9 @@ public class ProcurementService {
         });
 
         if (!alreadyPaid) {
+            final double addAmount = settledAmount;
             vendorRepo.findById(pay.getVendorId()).ifPresent(v -> {
-                v.setTotalSpend(v.getTotalSpend() + pay.getAmount());
+                v.setTotalSpend(v.getTotalSpend() + addAmount);
                 vendorRepo.save(v);
             });
         }
@@ -407,7 +493,7 @@ public class ProcurementService {
 
         DealRating rating = ratingRepo.findByPoId(po.getId()).orElseGet(() -> {
             DealRating r = new DealRating();
-            r.setId("RAT-" + (801 + ratingRepo.count()));
+            r.setId("RAT-" + (101 + ratingRepo.count()));
             r.setPoId(po.getId());
             return r;
         });
@@ -434,11 +520,12 @@ public class ProcurementService {
         if (!vendorRatings.isEmpty()) {
             int avgDelivery = (int) Math.round(vendorRatings.stream().mapToInt(DealRating::getDeliveryRating).average().orElse(0) * 20);
             int avgQuality = (int) Math.round(vendorRatings.stream().mapToInt(DealRating::getQualityRating).average().orElse(0) * 20);
-            int avgOverall = (int) Math.round(vendorRatings.stream().mapToDouble(DealRating::getOverallRating).average().orElse(0) * 20);
             vendorRepo.findById(po.getVendorId()).ifPresent(v -> {
                 v.setOnTimeRate(avgDelivery);
                 v.setQualityScore(avgQuality);
-                v.setOverallScore(avgOverall);
+                double weighted = Math.round((avgDelivery * 0.40 + avgQuality * 0.30 + v.getFulfilmentRate() * 0.20 + v.getInvoiceAccuracy() * 0.10) * 10.0) / 10.0;
+                v.setOverallScore(weighted);
+                v.setRating((int) Math.round(weighted));
                 vendorRepo.save(v);
             });
         }

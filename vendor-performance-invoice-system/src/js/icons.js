@@ -34,6 +34,7 @@ const FA_ICON_MAP = {
   menu: 'fa-solid fa-bars',
   'message-square-code': 'fa-solid fa-comment-dots',
   'message-square-text': 'fa-solid fa-message',
+  moon: 'fa-solid fa-moon',
   'package-check': 'fa-solid fa-box-open',
   plus: 'fa-solid fa-plus',
   save: 'fa-solid fa-floppy-disk',
@@ -45,6 +46,7 @@ const FA_ICON_MAP = {
   'shopping-cart': 'fa-solid fa-cart-shopping',
   star: 'fa-solid fa-star',
   store: 'fa-solid fa-store',
+  sun: 'fa-solid fa-sun',
   'thumbs-up': 'fa-solid fa-thumbs-up',
   'trash-2': 'fa-solid fa-trash-can',
   'trending-up': 'fa-solid fa-arrow-trend-up',
@@ -60,6 +62,6 @@ export function icon(name, className = 'icon-md', style = '') {
 }
 
 export function starIcon(filled, className = 'icon-sm') {
-  const color = filled ? '#FBBF24' : '#CBD5E1';
+  const color = filled ? '#FBBF24' : 'rgba(148, 163, 184, 0.45)';
   return `<i class="fa-solid fa-star icon ${className}" style="color:${color};" aria-hidden="true"></i>`;
 }

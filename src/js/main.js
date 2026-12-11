@@ -26,6 +26,9 @@ import {
   renderVendorPurchaseOrdersPage,
 } from './pages/vendor.js';
 import { store } from './store.js';
+import { initTheme } from './theme.js';
+
+initTheme();
 
 const ROUTES = {
   '/buyer/overview': {
@@ -198,7 +201,20 @@ function getRootRedirectPath() {
   return store.user.role === 'vendor' ? '/vendor/overview' : '/buyer/overview';
 }
 
+let renderScheduled = false;
+
+function scheduleRender() {
+  if (renderScheduled) return;
+  renderScheduled = true;
+  queueMicrotask(() => {
+    if (!renderScheduled) return;
+    renderScheduled = false;
+    renderApp();
+  });
+}
+
 function renderApp() {
+  renderScheduled = false;
   const path = normalizePath(window.location.pathname);
   const focusState = captureFocusState();
 
@@ -266,6 +282,7 @@ function renderApp() {
     pageHtml: page?.html || '',
     navigate,
     bindPage: page?.bind,
+    onThemeChange: () => renderApp(),
   });
 
   restoreFocusState(focusState);
@@ -295,7 +312,7 @@ store.subscribe(() => {
   lastMobileMenuOpen = store.mobileMenuOpen;
 
   if (shouldRenderApp) {
-    renderApp();
+    scheduleRender();
   }
 });
 

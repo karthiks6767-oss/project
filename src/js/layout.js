@@ -1,4 +1,4 @@
-import { renderBrandLogo } from './components.js';
+import { bindThemeToggles, renderBrandLogo, renderThemeToggle } from './components.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
 import { escapeHtml } from './utils.js';
@@ -107,7 +107,14 @@ function renderSidebarHtml(role, currentPath, isMobile = false) {
   `;
 }
 
-export function renderDashboardShell({ role, currentPath, pageHtml, navigate, bindPage }) {
+export function renderDashboardShell({
+  role,
+  currentPath,
+  pageHtml,
+  navigate,
+  bindPage,
+  onThemeChange,
+}) {
   const navItems = role === 'buyer' ? BUYER_NAV : VENDOR_NAV;
   const activeItem = navItems.find((item) => currentPath === item.to) || navItems[0];
   const { user, mobileMenuOpen } = store;
@@ -150,16 +157,19 @@ export function renderDashboardShell({ role, currentPath, pageHtml, navigate, bi
             </div>
           </div>
 
-          <div class="user-pill">
-            <img
-              src="${escapeHtml(user?.avatar || '')}"
-              alt="${escapeHtml(user?.name || 'User portrait')}"
-              referrerpolicy="no-referrer"
-              class="user-avatar"
-            />
-            <div class="user-meta">
-              <p class="text-xs font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(user?.name || '')}</p>
-              <p class="text-[11px] text-slate-500 whitespace-nowrap">${escapeHtml(user?.organization || '')}</p>
+          <div class="header-actions">
+            ${renderThemeToggle()}
+            <div class="user-pill">
+              <img
+                src="${escapeHtml(user?.avatar || '')}"
+                alt="${escapeHtml(user?.name || 'User portrait')}"
+                referrerpolicy="no-referrer"
+                class="user-avatar"
+              />
+              <div class="user-meta">
+                <p class="text-xs font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(user?.name || '')}</p>
+                <p class="text-[11px] text-slate-500 whitespace-nowrap">${escapeHtml(user?.organization || '')}</p>
+              </div>
             </div>
           </div>
         </header>
@@ -219,6 +229,8 @@ export function renderDashboardShell({ role, currentPath, pageHtml, navigate, bi
     store.mobileMenuOpen = false;
     store.notify();
   });
+
+  bindThemeToggles(app, onThemeChange);
 
   const pageRoot = document.getElementById('page-root');
   if (pageRoot && typeof bindPage === 'function') {

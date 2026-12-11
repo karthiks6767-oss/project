@@ -30,11 +30,13 @@ const vendorUiState = {
     activeBackgroundId: '',
   },
   invoiceSubmit: {
+    lastVendorId: '',
+    lastPoId: '',
     poId: '',
-    invoiceNumber: `APX-2026-${Math.floor(1200 + Math.random() * 800)}`,
+    invoiceNumber: `INV-2026-${Math.floor(508 + Math.random() * 90)}`,
     billedAmount: null,
     taxAmount: 0,
-    dueDate: '2027-01-05',
+    dueDate: '2027-01-10',
     notes: '',
   },
 };
@@ -57,7 +59,7 @@ export function renderVendorOverviewPage() {
   const { user, snapshot } = store;
   const { vendors, purchaseOrders, deliveries, invoices, payments, dealRatings } = snapshot;
 
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const myVendor = vendors.find((v) => v.id === vendorId) || vendors[0];
   const myPOs = purchaseOrders.filter((po) => po.vendorId === vendorId);
   const myDeliveries = deliveries.filter((d) => d.vendorId === vendorId);
@@ -69,19 +71,45 @@ export function renderVendorOverviewPage() {
       ? myRatings.reduce((s, r) => s + r.overallRating, 0) / myRatings.length
       : 0;
 
-  const newOrders = myPOs.filter((po) => po.status === 'Pending Response').length;
+  const newOrders = myPOs.filter((po) => ['Pending', 'Pending Response'].includes(po.status)).length;
   const ordersAwaitingResponse = newOrders;
-  const ordersInProgress = myPOs.filter((po) => ['Accepted', 'In Transit'].includes(po.status)).length;
+  const ordersInProgress = myPOs.filter((po) =>
+    ['Accepted', 'Processing', 'In Transit', 'Delayed'].includes(po.status)
+  ).length;
   const deliveriesInTransit = myDeliveries.filter((d) =>
     ['In Transit', 'Picked Up', 'Out for Delivery'].includes(d.status)
   ).length;
-  const invoicesUnderReview = myInvoices.filter((i) => ['Submitted', 'Under Review'].includes(i.status)).length;
+  const invoicesUnderReview = myInvoices.filter((i) =>
+    ['Pending', 'Submitted', 'Under Review', 'Overdue'].includes(i.status)
+  ).length;
   const rejectedInvoices = myInvoices.filter((i) => i.status === 'Rejected').length;
-  const pendingPayments = myPayments.filter((p) => p.status !== 'Paid').reduce((s, p) => s + p.amount, 0);
-  const performanceScore = myVendor?.overallScore ?? 0;
+  const myInvMap = new Map(myInvoices.map((inv) => [inv.id, inv]));
+  const pendingPayments = myPayments
+    .filter((p) => !['Paid', 'Rejected'].includes(p.status))
+    .reduce((s, p) => s + (p.amount > 0 ? p.amount : myInvMap.get(p.invoiceId)?.billedAmount || 0), 0);
+  const performanceScore = Number(myVendor?.overallScore ?? 0).toFixed(1);
 
   const html = `
     <div class="space-y-6">
+      <section class="overview-hero">
+        <div class="min-w-0">
+          <h2 class="overview-hero-title">${escapeHtml(myVendor?.name || user?.organization || 'Vendor Partner Workspace')}</h2>
+          <div class="overview-hero-meta">
+            <span class="font-mono">${escapeHtml(vendorId)}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>${escapeHtml(myVendor?.location || 'India')}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>${escapeHtml(myVendor?.paymentTerms || 'Net 30')}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span class="tabular-nums">${performanceScore}% Composite Score</span>
+          </div>
+        </div>
+        <button type="button" data-nav="/vendor/order-response" class="btn btn-md btn-gradient">
+          ${icon('shopping-bag', 'icon-sm')}
+          <span>Review Assigned Orders</span>
+        </button>
+      </section>
+
       <!-- All 8 Required Vendor Overview KPIs -->
       <div class="grid grid-cols-1 sm-grid-2 xl-grid-4 gap-4">
         ${renderStatCard({
@@ -103,7 +131,7 @@ export function renderVendorOverviewPage() {
         ${renderStatCard({
           title: 'Orders In Progress',
           value: ordersInProgress,
-          subtitle: 'Accepted or active fulfillment',
+          subtitle: 'Processing or active fulfillment',
           iconName: 'package-check',
           accent: 'purple',
           navTo: '/vendor/purchase-orders',
@@ -142,12 +170,12 @@ export function renderVendorOverviewPage() {
         })}
         ${renderStatCard({
           title: 'Current Performance Score',
-          value: `${performanceScore}/100`,
+          value: `${performanceScore}%`,
           subtitle:
             myRatings.length > 0
-              ? `★ ${avgStarRating.toFixed(1)}/5 across ${myRatings.length} deal${myRatings.length === 1 ? '' : 's'}`
+              ? `★ ${avgStarRating.toFixed(1)}/5 · Rating ${myVendor?.rating ?? Math.round(myVendor?.overallScore || 0)}%`
               : myVendor
-                ? `${myVendor.onTimeRate}% On-Time · ${myVendor.qualityScore}% QA`
+                ? `${myVendor.onTimeRate}% Delivery · ${myVendor.qualityScore}% QA`
                 : 'No performance records yet',
           iconName: 'award',
           accent: 'emerald',
@@ -160,28 +188,45 @@ export function renderVendorOverviewPage() {
         <div class="card card-p5 lg-col-span-7">
           <div class="card-header">
             <div>
-              <h2 class="section-title">My SLA Score Trajectory</h2>
-              <p class="section-subtitle">Monthly delivery reliability &amp; invoice accuracy rating</p>
+              <h2 class="section-title">My SLA Score Breakdown</h2>
+              <p class="section-subtitle">Weighted performance pillars across Delivery, Quality, Fulfilment &amp; Billing</p>
             </div>
             <button type="button" data-nav="/vendor/performance" class="btn-link-purple">View Breakdown</button>
           </div>
           ${
-            VENDOR_PORTAL_MONTHLY_SERIES.length === 0
-              ? `<div class="mt-4 empty-box h-72 text-sm text-slate-500">
-                  No monthly SLA history recorded yet. Performance metrics populate as purchase orders and deliveries complete.
-                </div>`
-              : `<div class="mt-4 h-72 w-full">
+            VENDOR_PORTAL_MONTHLY_SERIES.length > 0
+              ? `<div class="mt-4 h-72 w-full">
                   ${renderLineChartSvg({
                     data: VENDOR_PORTAL_MONTHLY_SERIES,
                     labelKey: 'month',
                     series: [
-                      { key: 'onTimeRate', name: 'On-Time Rate %', color: '#7C3AED' },
-                      { key: 'invoiceAccuracy', name: 'Invoice Accuracy %', color: '#2563EB' },
+                      { key: 'onTimeRate', name: 'On-Time Rate %', color: '#7C3AED', darkColor: '#A78BFA' },
+                      { key: 'invoiceAccuracy', name: 'Invoice Accuracy %', color: '#2563EB', darkColor: '#60A5FA' },
                     ],
                     domainMin: 80,
                     domainMax: 100,
                   })}
                 </div>`
+              : myVendor
+                ? `<div class="mt-4 h-72 w-full">
+                    ${renderBarChartSvg({
+                      data: [
+                        { pillar: 'Delivery (40%)', score: myVendor.onTimeRate ?? 0 },
+                        { pillar: 'Quality (30%)', score: myVendor.qualityScore ?? 0 },
+                        { pillar: 'Fulfilment (20%)', score: myVendor.fulfilmentRate ?? 0 },
+                        { pillar: 'Invoice Acc. (10%)', score: myVendor.invoiceAccuracy ?? 0 },
+                        { pillar: 'Overall Score', score: Number(myVendor.overallScore ?? 0) },
+                      ],
+                      labelKey: 'pillar',
+                      series: [{ key: 'score', name: 'SLA Score (%)', color: '#7C3AED', darkColor: '#A78BFA' }],
+                      domainMax: 100,
+                      valueFormatter: (v) => `${v}%`,
+                      showLegend: false,
+                    })}
+                  </div>`
+                : `<div class="mt-4 empty-box h-72 text-sm text-slate-500">
+                    No monthly SLA history recorded yet. Performance metrics populate as purchase orders and deliveries complete.
+                  </div>`
           }
         </div>
 
@@ -231,7 +276,7 @@ export function renderVendorOverviewPage() {
 /* 2. MY PROFILE */
 export function renderVendorProfilePage({ rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const vendor = snapshot.vendors.find((v) => v.id === vendorId);
 
   const html = `
@@ -264,7 +309,11 @@ export function renderVendorProfilePage({ rerender }) {
 
         <dl class="space-y-3 text-sm">
           <div class="dl-row">
-            <dt class="text-slate-500">Tax ID / EIN</dt>
+            <dt class="text-slate-500">Location</dt>
+            <dd class="font-medium text-slate-900">${escapeHtml(vendor?.location || 'Not entered')}</dd>
+          </div>
+          <div class="dl-row">
+            <dt class="text-slate-500">GSTIN / Tax ID</dt>
             <dd class="font-mono font-medium text-slate-900">${escapeHtml(vendor?.taxId || 'Not entered')}</dd>
           </div>
           <div class="dl-row">
@@ -297,14 +346,16 @@ export function renderVendorProfilePage({ rerender }) {
             <label class="field-label">Supply Category</label>
             <select name="category" class="select">
               ${[
-                'Logistics & Freight',
-                'IT & Cloud Services',
+                'Industrial & Logistics',
+                'Wholesale & Trading',
+                'Manufacturing & Assembly',
                 'Hardware & Equipment',
-                'Facilities Management',
-                'Workplace & Supplies',
+                'Precision Components',
                 'Packaging & Supply',
+                'Logistics & Distribution',
+                'Facilities & Services',
               ]
-                .map((c) => `<option ${(vendor?.category || 'Logistics & Freight') === c ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+                .map((c) => `<option ${(vendor?.category || 'Industrial & Logistics') === c ? 'selected' : ''}>${escapeHtml(c)}</option>`)
                 .join('')}
             </select>
           </div>
@@ -313,16 +364,20 @@ export function renderVendorProfilePage({ rerender }) {
             <input name="contactName" type="text" required value="${escapeHtml(vendor?.contactName || user?.name || '')}" placeholder="Full name" class="input" />
           </div>
           <div>
+            <label class="field-label">Location (City)</label>
+            <input name="location" type="text" required value="${escapeHtml(vendor?.location || '')}" placeholder="e.g., Bengaluru" class="input" />
+          </div>
+          <div>
             <label class="field-label">Billing &amp; PO Email</label>
-            <input name="email" type="email" required value="${escapeHtml(vendor?.email || user?.email || '')}" placeholder="billing@company.com" class="input" />
+            <input name="email" type="email" required value="${escapeHtml(vendor?.email || user?.email || '')}" placeholder="billing@company.in" class="input" />
           </div>
           <div>
             <label class="field-label">Phone Number</label>
-            <input name="phone" type="text" required value="${escapeHtml(vendor?.phone || '')}" placeholder="+1 (555) 000-0000" class="input" />
+            <input name="phone" type="text" required value="${escapeHtml(vendor?.phone || '')}" placeholder="+91 80 0000 0000" class="input" />
           </div>
           <div>
-            <label class="field-label">Tax ID / EIN</label>
-            <input name="taxId" type="text" required value="${escapeHtml(vendor?.taxId || '')}" placeholder="XX-XXXXXXX" class="input font-mono" />
+            <label class="field-label">GSTIN / Tax ID</label>
+            <input name="taxId" type="text" required value="${escapeHtml(vendor?.taxId || '')}" placeholder="29AABCA1234F1Z5" class="input font-mono" />
           </div>
           <div>
             <label class="field-label">Payment Terms</label>
@@ -334,11 +389,11 @@ export function renderVendorProfilePage({ rerender }) {
           </div>
           <div>
             <label class="field-label">Remittance Account</label>
-            <input name="bankAccountMasked" type="text" value="${escapeHtml(vendor?.bankAccountMasked || '')}" placeholder="•••• 5501 (Commercial Checking)" class="input font-mono" />
+            <input name="bankAccountMasked" type="text" value="${escapeHtml(vendor?.bankAccountMasked || '')}" placeholder="•••• 4821 (HDFC Corporate)" class="input font-mono" />
           </div>
-          <div class="sm-col-span-2">
+          <div>
             <label class="field-label">Dispatch Address</label>
-            <input name="address" type="text" required value="${escapeHtml(vendor?.address || '')}" placeholder="Street, City, State, Postal Code" class="input" />
+            <input name="address" type="text" required value="${escapeHtml(vendor?.address || '')}" placeholder="Street, Industrial Area, City, PIN" class="input" />
           </div>
         </div>
 
@@ -360,11 +415,12 @@ export function renderVendorProfilePage({ rerender }) {
         const fd = new FormData(e.target);
         store.updateVendor(vendorId, {
           name: String(fd.get('name') || '').trim() || user?.organization || 'Vendor Partner',
-          category: String(fd.get('category') || 'Logistics & Freight'),
+          category: String(fd.get('category') || 'Industrial & Logistics'),
           contactName: String(fd.get('contactName') || '').trim(),
+          location: String(fd.get('location') || '').trim(),
           email: String(fd.get('email') || '').trim(),
           phone: String(fd.get('phone') || '').trim(),
-          taxId: String(fd.get('taxId') || '').trim() || 'Pending EIN',
+          taxId: String(fd.get('taxId') || '').trim() || 'Pending GSTIN',
           paymentTerms: String(fd.get('paymentTerms') || 'Net 30'),
           bankAccountMasked:
             String(fd.get('bankAccountMasked') || '').trim() || '•••• 0000 (Pending Setup)',
@@ -379,7 +435,7 @@ export function renderVendorProfilePage({ rerender }) {
 /* 3. VENDOR PURCHASE ORDERS */
 export function renderVendorPurchaseOrdersPage({ rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const { search, status } = vendorUiState.pos;
   const q = search.trim().toLowerCase();
 
@@ -444,7 +500,7 @@ export function renderVendorPurchaseOrdersPage({ rerender }) {
         data: filtered,
         searchQuery: search,
         searchPlaceholder: 'Search PO number or description...',
-        filterOptions: ['All', 'Pending Response', 'Accepted', 'In Transit', 'Delivered', 'Closed'],
+        filterOptions: ['All', 'Pending', 'Processing', 'In Transit', 'Delayed', 'Delivered', 'Closed'],
         activeFilter: status,
         columns: [
           {
@@ -505,10 +561,10 @@ export function renderVendorPurchaseOrdersPage({ rerender }) {
 /* 4. ORDER RESPONSE */
 export function renderVendorOrderResponsePage({ rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const myPOs = snapshot.purchaseOrders.filter((po) => po.vendorId === vendorId);
-  const pendingPOs = myPOs.filter((po) => po.status === 'Pending Response');
-  const respondedPOs = myPOs.filter((po) => po.status !== 'Pending Response');
+  const pendingPOs = myPOs.filter((po) => ['Pending', 'Pending Response'].includes(po.status));
+  const respondedPOs = myPOs.filter((po) => !['Pending', 'Pending Response'].includes(po.status));
 
   const openResponseModal = (po, decision) => {
     const defaultNote =
@@ -648,15 +704,15 @@ export function renderVendorOrderResponsePage({ rerender }) {
 /* 5. DELIVERY UPDATES */
 export function renderVendorDeliveryUpdatesPage({ rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const activePOs = snapshot.purchaseOrders.filter(
-    (po) => po.vendorId === vendorId && ['Accepted', 'In Transit', 'Delivered'].includes(po.status)
+    (po) => po.vendorId === vendorId && ['Accepted', 'Processing', 'In Transit', 'Delayed', 'Delivered'].includes(po.status)
   );
 
   const openDeliveryModal = (po) => {
     const existing = snapshot.deliveries.find((d) => d.poId === po.id);
     const defaultTracking =
-      existing?.trackingNumber || `APX-${Math.floor(77000000 + Math.random() * 999999)}`;
+      existing?.trackingNumber || `TRK-${Math.floor(77000000 + Math.random() * 999999)}`;
 
     openModal({
       title: `Update Shipment · ${po.id}`,
@@ -674,7 +730,7 @@ export function renderVendorDeliveryUpdatesPage({ rerender }) {
             </div>
             <div>
               <label class="field-label">Carrier Name</label>
-              <input name="carrier" type="text" required value="${escapeHtml(existing?.carrier || 'Apex Dedicated Fleet')}" class="input" />
+              <input name="carrier" type="text" required value="${escapeHtml(existing?.carrier || 'BlueDart Surface Freight')}" class="input" />
             </div>
             <div>
               <label class="field-label">Tracking Number</label>
@@ -782,13 +838,21 @@ export function renderVendorDeliveryUpdatesPage({ rerender }) {
 /* 6. INVOICE SUBMISSION */
 export function renderVendorInvoiceSubmissionPage({ navigate, rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const eligiblePOs = snapshot.purchaseOrders.filter(
-    (po) => po.vendorId === vendorId && ['Accepted', 'In Transit', 'Delivered', 'Closed'].includes(po.status)
+    (po) => po.vendorId === vendorId && ['Accepted', 'Processing', 'In Transit', 'Delayed', 'Delivered', 'Closed'].includes(po.status)
   );
 
+  if (vendorUiState.invoiceSubmit.lastVendorId !== vendorId) {
+    vendorUiState.invoiceSubmit.lastVendorId = vendorId;
+    vendorUiState.invoiceSubmit.poId = '';
+    vendorUiState.invoiceSubmit.billedAmount = null;
+  }
+
   const selectedPO = eligiblePOs.find((p) => p.id === vendorUiState.invoiceSubmit.poId) || eligiblePOs[0];
-  if (selectedPO && vendorUiState.invoiceSubmit.billedAmount === null) {
+  if (selectedPO && (vendorUiState.invoiceSubmit.billedAmount === null || vendorUiState.invoiceSubmit.lastPoId !== selectedPO.id)) {
+    vendorUiState.invoiceSubmit.lastPoId = selectedPO.id;
+    vendorUiState.invoiceSubmit.poId = selectedPO.id;
     vendorUiState.invoiceSubmit.billedAmount = selectedPO.totalAmount;
   }
   const billedAmount = Number(vendorUiState.invoiceSubmit.billedAmount ?? selectedPO?.totalAmount ?? 0);
@@ -837,11 +901,11 @@ export function renderVendorInvoiceSubmissionPage({ navigate, rerender }) {
                   <input id="inv-due-input" type="date" required value="${escapeHtml(vendorUiState.invoiceSubmit.dueDate)}" class="input" />
                 </div>
                 <div>
-                  <label class="field-label">Billed Subtotal (USD)</label>
+                  <label class="field-label">Billed Subtotal (INR)</label>
                   <input id="inv-billed-input" type="number" min="1" step="0.01" required value="${billedAmount}" class="input font-mono" />
                 </div>
                 <div>
-                  <label class="field-label">Tax Amount (USD)</label>
+                  <label class="field-label">Tax Amount (INR)</label>
                   <input id="inv-tax-input" type="number" min="0" step="0.01" value="${vendorUiState.invoiceSubmit.taxAmount}" class="input font-mono" />
                 </div>
               </div>
@@ -953,7 +1017,7 @@ export function renderVendorInvoiceSubmissionPage({ navigate, rerender }) {
           dueDate: vendorUiState.invoiceSubmit.dueDate,
           notes: vendorUiState.invoiceSubmit.notes,
         });
-        vendorUiState.invoiceSubmit.invoiceNumber = `APX-2026-${Math.floor(1200 + Math.random() * 800)}`;
+        vendorUiState.invoiceSubmit.invoiceNumber = `INV-2026-${Math.floor(508 + Math.random() * 90)}`;
         vendorUiState.invoiceSubmit.billedAmount = null;
         vendorUiState.invoiceSubmit.notes = '';
         navigate('/vendor/invoices');
@@ -965,7 +1029,7 @@ export function renderVendorInvoiceSubmissionPage({ navigate, rerender }) {
 /* 7. INVOICE HISTORY */
 export function renderVendorInvoiceHistoryPage({ rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const { search, status } = vendorUiState.invoices;
   const q = search.trim().toLowerCase();
 
@@ -1006,7 +1070,7 @@ export function renderVendorInvoiceHistoryPage({ rerender }) {
         data: filtered,
         searchQuery: search,
         searchPlaceholder: 'Search invoice number or PO...',
-        filterOptions: ['All', 'Under Review', 'Approved', 'Rejected', 'Paid'],
+        filterOptions: ['All', 'Pending', 'Under Review', 'Overdue', 'Approved', 'Rejected', 'Paid'],
         activeFilter: status,
         columns: [
           {
@@ -1072,18 +1136,23 @@ export function renderVendorInvoiceHistoryPage({ rerender }) {
 /* 8. PAYMENT TRACKING */
 export function renderVendorPaymentTrackingPage({ rerender }) {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const myPayments = snapshot.payments.filter((p) => p.vendorId === vendorId);
+  const myInvoices = snapshot.invoices.filter((i) => i.vendorId === vendorId);
+  const myInvMap = new Map(myInvoices.map((i) => [i.id, i]));
   const { search, status } = vendorUiState.payments;
   const q = search.trim().toLowerCase();
 
-  const pendingAmount = myPayments.filter((p) => p.status !== 'Paid').reduce((s, p) => s + p.amount, 0);
+  const pendingAmount = myPayments
+    .filter((p) => !['Paid', 'Rejected'].includes(p.status))
+    .reduce((s, p) => s + (p.amount > 0 ? p.amount : myInvMap.get(p.invoiceId)?.billedAmount || 0), 0);
   const settledAmount = myPayments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0);
 
   const filtered = myPayments.filter((p) => {
     const matchesStatus = status === 'All' || p.status === status;
     const matchesSearch =
       !q ||
+      p.id.toLowerCase().includes(q) ||
       p.invoiceNumber.toLowerCase().includes(q) ||
       p.poId.toLowerCase().includes(q) ||
       p.referenceCode.toLowerCase().includes(q);
@@ -1096,7 +1165,7 @@ export function renderVendorPaymentTrackingPage({ rerender }) {
         ${renderStatCard({
           title: 'Pending Payouts',
           value: formatCurrency(pendingAmount),
-          subtitle: 'Approved & scheduled for release',
+          subtitle: 'Approved & pending disbursement',
           iconName: 'clock',
           accent: 'amber',
         })}
@@ -1110,7 +1179,7 @@ export function renderVendorPaymentTrackingPage({ rerender }) {
         ${renderStatCard({
           title: 'Tracked Remittances',
           value: myPayments.length,
-          subtitle: 'ACH & Wire transactions',
+          subtitle: 'NEFT & RTGS transactions',
           iconName: 'credit-card',
           accent: 'blue',
         })}
@@ -1120,15 +1189,15 @@ export function renderVendorPaymentTrackingPage({ rerender }) {
         tableId: 'vendor-payments',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search invoice #, PO #, or reference...',
-        filterOptions: ['All', 'Scheduled', 'Overdue', 'Paid'],
+        searchPlaceholder: 'Search payment ID, invoice #, PO #, or reference...',
+        filterOptions: ['All', 'Pending', 'Overdue', 'Rejected', 'Paid'],
         activeFilter: status,
         columns: [
           {
-            header: 'Invoice / PO',
+            header: 'Payment / Invoice',
             render: (p) => `
               <div>
-                <p class="font-mono text-xs font-semibold text-slate-900">${escapeHtml(p.invoiceNumber)}</p>
+                <p class="font-mono text-xs font-semibold text-slate-900">${escapeHtml(p.id)} · ${escapeHtml(p.invoiceNumber)}</p>
                 <p class="font-mono text-xs text-slate-500">${escapeHtml(p.poId)}</p>
               </div>
             `,
@@ -1143,13 +1212,8 @@ export function renderVendorPaymentTrackingPage({ rerender }) {
             `,
           },
           {
-            header: 'Due Date / Settlement',
-            render: (p) => `
-              <div>
-                <p class="text-slate-800 tabular-nums">Due ${formatDate(p.dueDate)}</p>
-                ${p.paidDate ? `<p class="text-xs text-emerald-700 tabular-nums">Settled ${formatDate(p.paidDate)}</p>` : ''}
-              </div>
-            `,
+            header: 'Payment Date',
+            render: (p) => `<span class="tabular-nums ${p.paidDate ? 'text-emerald-700 font-medium' : 'text-slate-400'}">${p.paidDate ? formatDate(p.paidDate) : '—'}</span>`,
           },
           {
             header: 'Payout Amount',
@@ -1174,7 +1238,7 @@ export function renderVendorPaymentTrackingPage({ rerender }) {
 /* 9. PERFORMANCE OVERVIEW */
 export function renderVendorPerformanceOverviewPage() {
   const { user, snapshot } = store;
-  const vendorId = user?.vendorId || 'VND-101';
+  const vendorId = user?.vendorId || 'V001';
   const vendor = snapshot.vendors.find((v) => v.id === vendorId);
 
   const myCompletedDeals = snapshot.purchaseOrders.filter(
@@ -1194,6 +1258,12 @@ export function renderVendorPerformanceOverviewPage() {
       }
     : { overall: 0, delivery: 0, quality: 0, communication: 0, pricing: 0, rehireRate: 0 };
 
+  const overallScore = Number(vendor?.overallScore ?? 0);
+  const onTimeRate = vendor?.onTimeRate ?? 0;
+  const qualityScore = vendor?.qualityScore ?? 0;
+  const fulfilmentRate = vendor?.fulfilmentRate ?? 0;
+  const invoiceAccuracy = vendor?.invoiceAccuracy ?? 0;
+
   const chartSeries =
     VENDOR_PORTAL_MONTHLY_SERIES.length > 0
       ? VENDOR_PORTAL_MONTHLY_SERIES.map((pt) => ({
@@ -1202,49 +1272,53 @@ export function renderVendorPerformanceOverviewPage() {
           qualityScore: pt.qualityScore,
           invoiceAccuracy: pt.invoiceAccuracy,
         }))
-      : [...myRatings].reverse().map((r) => ({
-          label: r.poId,
-          onTimeRate: r.deliveryRating * 20,
-          qualityScore: r.qualityRating * 20,
-          invoiceAccuracy: Math.round(r.overallRating * 20),
-        }));
-
-  const overallScore = vendor?.overallScore ?? 0;
-  const onTimeRate = vendor?.onTimeRate ?? 0;
-  const qualityScore = vendor?.qualityScore ?? 0;
-  const invoiceAccuracy = vendor?.invoiceAccuracy ?? 0;
+      : myRatings.length > 0
+        ? [...myRatings].reverse().map((r) => ({
+            label: r.poId,
+            onTimeRate: r.deliveryRating * 20,
+            qualityScore: r.qualityRating * 20,
+            invoiceAccuracy: Math.round(r.overallRating * 20),
+          }))
+        : [
+            {
+              label: vendor?.shortName || vendor?.name || vendorId,
+              onTimeRate,
+              qualityScore,
+              invoiceAccuracy,
+            },
+          ];
 
   const html = `
     <div class="space-y-6">
       <div class="grid grid-cols-1 sm-grid-2 xl-grid-4 gap-4">
         ${renderStatCard({
           title: 'Overall Partner Score',
-          value: `${overallScore}/100`,
-          subtitle: vendor ? 'Active Supplier Standing' : 'No vendor scorecard yet',
+          value: `${overallScore.toFixed(1)}%`,
+          subtitle: `Formula: 40% Del · 30% QA · 20% Ful · 10% Inv`,
           iconName: 'award',
           accent: 'purple',
         })}
         ${renderStatCard({
-          title: 'Post-Deal Star Rating',
-          value: myRatings.length > 0 ? `${avg.overall.toFixed(1)} / 5.0` : '0.0 / 5.0',
+          title: 'Vendor Directory Rating',
+          value: `${vendor?.rating ?? Math.round(overallScore)}%`,
           subtitle:
             myRatings.length > 0
-              ? `Across ${myRatings.length} rated deal${myRatings.length === 1 ? '' : 's'}`
-              : 'Awaiting completed deal ratings',
+              ? `★ ${avg.overall.toFixed(1)}/5 across ${myRatings.length} rated deal${myRatings.length === 1 ? '' : 's'}`
+              : `${vendor?.location || 'India'} · ${vendor?.status || 'Active'}`,
           iconName: 'star',
           accent: 'amber',
         })}
         ${renderStatCard({
-          title: 'On-Time Delivery Rate',
-          value: `${onTimeRate}%`,
-          subtitle: 'Target SLA: >= 92%',
+          title: 'Delivery & Fulfilment',
+          value: `${onTimeRate}% · ${fulfilmentRate}%`,
+          subtitle: 'Delivery (40%) · Fulfilment (20%)',
           iconName: 'truck',
           accent: 'blue',
         })}
         ${renderStatCard({
-          title: 'Quality & Billing Accuracy',
+          title: 'Quality & Invoice Accuracy',
           value: `${qualityScore}% · ${invoiceAccuracy}%`,
-          subtitle: 'QA Inspection · 3-Way Match',
+          subtitle: 'Quality (30%) · Invoice Accuracy (10%)',
           iconName: 'check-circle-2',
           accent: 'emerald',
         })}
@@ -1373,21 +1447,34 @@ export function renderVendorPerformanceOverviewPage() {
           </div>
         </div>
         ${
-          chartSeries.length === 0
-            ? `<div class="mt-4 empty-box h-72 text-sm text-slate-500">
-                No historical scorecard trend data recorded yet. Deal ratings and SLA history populate this chart as deals complete.
-              </div>`
-            : `<div class="mt-4 h-72 w-full">
+          VENDOR_PORTAL_MONTHLY_SERIES.length > 0 || myRatings.length >= 2
+            ? `<div class="mt-4 h-72 w-full">
                 ${renderLineChartSvg({
                   data: chartSeries,
                   labelKey: 'label',
                   series: [
-                    { key: 'onTimeRate', name: 'On-Time Delivery %', color: '#2563EB' },
-                    { key: 'qualityScore', name: 'Quality Score %', color: '#16A34A' },
-                    { key: 'invoiceAccuracy', name: 'Overall / Accuracy %', color: '#7C3AED' },
+                    { key: 'onTimeRate', name: 'On-Time Delivery %', color: '#2563EB', darkColor: '#60A5FA' },
+                    { key: 'qualityScore', name: 'Quality Score %', color: '#16A34A', darkColor: '#34D399' },
+                    { key: 'invoiceAccuracy', name: 'Overall / Accuracy %', color: '#7C3AED', darkColor: '#A78BFA' },
                   ],
                   domainMin: 0,
                   domainMax: 100,
+                })}
+              </div>`
+            : `<div class="mt-4 h-72 w-full">
+                ${renderBarChartSvg({
+                  data: [
+                    { metric: 'Delivery (40%)', score: onTimeRate },
+                    { metric: 'Quality (30%)', score: qualityScore },
+                    { metric: 'Fulfilment (20%)', score: fulfilmentRate },
+                    { metric: 'Invoice Acc. (10%)', score: invoiceAccuracy },
+                    { metric: 'Overall Score', score: overallScore },
+                  ],
+                  labelKey: 'metric',
+                  series: [{ key: 'score', name: 'Score (%)', color: '#2563EB', darkColor: '#60A5FA' }],
+                  domainMax: 100,
+                  valueFormatter: (v) => `${v}%`,
+                  showLegend: false,
                 })}
               </div>`
         }
@@ -1403,36 +1490,63 @@ export function renderVendorComparisonPage({ rerender }) {
   const { vendors } = store.snapshot;
   const { comparisonProfiles } = store;
 
+  const normalizeProfile = (p) => ({
+    ...p,
+    relationshipStage: p.relationshipStage || p.relationshipStatus || 'Approved Partner',
+    priceCompetitivenessScore: p.priceCompetitivenessScore ?? p.priceScore ?? 85,
+    avgPriceVsMarket: p.avgPriceVsMarket || p.priceBenchmarkLabel || 'Standard Market Pricing',
+    volumeDiscountTier: p.volumeDiscountTier || 'Standard Partner Tier',
+    qualityScore: p.qualityScore ?? 0,
+    onTimeRate: p.onTimeRate ?? p.onTimeDeliveryScore ?? 0,
+    invoiceAccuracy: p.invoiceAccuracy ?? p.complianceScore ?? 0,
+    overallScore: p.overallScore ?? Number((((p.onTimeDeliveryScore || 0) * 0.4) + ((p.qualityScore || 0) * 0.3) + ((p.complianceScore || 0) * 0.3)).toFixed(1)),
+    defectRatePercent: p.defectRatePercent ?? p.defectRatePct ?? 0.5,
+    avgLeadTimeDays: p.avgLeadTimeDays ?? p.leadTimeDays ?? 5,
+    warrantyCoverage: p.warrantyCoverage || `${p.warrantyMonths || 12}-Month SLA Warranty`,
+    yearsInOperation: p.yearsInOperation ?? p.yearsInBusiness ?? 5,
+    riskTier: p.riskTier || p.riskLevel || 'Low Risk',
+    certifications: p.certifications || ['ISO 9001:2015'],
+    keyBenefits: p.keyBenefits || [],
+    tradeOffs: p.tradeOffs || [],
+    priorDeliveries: p.priorDeliveries || [],
+  });
+
   const map = new Map();
-  for (const p of comparisonProfiles) map.set(p.vendorId, p);
+  for (const raw of comparisonProfiles) {
+    const p = normalizeProfile(raw);
+    map.set(p.vendorId, p);
+  }
   for (const v of vendors) {
     if (!map.has(v.id)) {
-      map.set(v.id, {
-        vendorId: v.id,
-        vendorName: v.name,
-        category: v.category,
-        relationshipStage: v.status === 'Active' ? 'Approved Partner' : 'Under Review',
-        priceCompetitivenessScore: Math.max(70, Math.min(98, v.overallScore || 85)),
-        avgPriceVsMarket: 'Contracted Rate',
-        volumeDiscountTier: 'Standard Partner Tier',
-        qualityScore: v.qualityScore,
-        onTimeRate: v.onTimeRate,
-        invoiceAccuracy: v.invoiceAccuracy,
-        overallScore: v.overallScore,
-        defectRatePercent: Number(Math.max(0.2, (100 - v.qualityScore) * 0.15).toFixed(1)),
-        avgLeadTimeDays: 4,
-        paymentTerms: v.paymentTerms,
-        warrantyCoverage: 'Contracted SLA',
-        yearsInOperation: 5,
-        certifications: ['Verified Corporate Supplier'],
-        riskTier: v.overallScore >= 85 ? 'Low Risk' : 'Moderate Risk',
-        keyBenefits: [
-          `Active supplier on ${v.paymentTerms} payment terms`,
-          `Current performance rating: ${v.overallScore}/100`,
-        ],
-        tradeOffs: ['Add prior external client delivery logs below to enrich pre-evaluation history'],
-        priorDeliveries: [],
-      });
+      map.set(
+        v.id,
+        normalizeProfile({
+          vendorId: v.id,
+          vendorName: v.name,
+          category: v.category,
+          relationshipStage: v.status === 'Active' ? 'Approved Partner' : v.status === 'Inactive' ? 'Pre-Evaluation Candidate' : 'Under Review',
+          priceCompetitivenessScore: Math.max(65, Math.min(98, Math.round(v.invoiceAccuracy || 85))),
+          avgPriceVsMarket: 'Contracted Rate',
+          volumeDiscountTier: 'Standard Partner Tier',
+          qualityScore: v.qualityScore,
+          onTimeRate: v.onTimeRate,
+          invoiceAccuracy: v.invoiceAccuracy,
+          overallScore: v.overallScore,
+          defectRatePercent: Number(Math.max(0.2, (100 - v.qualityScore) * 0.1).toFixed(1)),
+          avgLeadTimeDays: v.onTimeRate >= 90 ? 4 : 7,
+          paymentTerms: v.paymentTerms,
+          warrantyCoverage: 'Contracted SLA',
+          yearsInOperation: 6,
+          certifications: ['ISO 9001:2015', 'GST Verified'],
+          riskTier: v.overallScore >= 85 ? 'Low Risk' : v.overallScore >= 75 ? 'Moderate Risk' : 'Elevated Risk',
+          keyBenefits: [
+            `Active supplier on ${v.paymentTerms} payment terms (${v.location || 'India'})`,
+            `Weighted composite performance: ${Number(v.overallScore || 0).toFixed(1)}%`,
+          ],
+          tradeOffs: ['Add prior external client delivery logs below to enrich pre-evaluation history'],
+          priorDeliveries: [],
+        })
+      );
     }
   }
   const allProfiles = Array.from(map.values());
@@ -1451,7 +1565,7 @@ export function renderVendorComparisonPage({ rerender }) {
             </div>
             <div>
               <label class="field-label">Category</label>
-              <input name="category" type="text" required value="Logistics & Freight" class="input" />
+              <input name="category" type="text" required value="Industrial & Logistics" class="input" />
             </div>
             <div>
               <label class="field-label">Price Score (0-100)</label>
@@ -1495,7 +1609,11 @@ Dedicated account lead</textarea>
           const onTimeRate = Number(fd.get('onTimeRate') || 92);
           const qualityScore = Number(fd.get('qualityScore') || 90);
           const invoiceAccuracy = 94;
-          const id = `CAND-${201 + comparisonProfiles.length}`;
+          const maxCandNum = comparisonProfiles.reduce((max, p) => {
+            const match = /^CAND-(\d+)$/i.exec(String(p.vendorId || ''));
+            return match ? Math.max(max, Number.parseInt(match[1], 10)) : max;
+          }, 200);
+          const id = `CAND-${maxCandNum + 1}`;
           const created = {
             vendorId: id,
             vendorName: String(fd.get('vendorName') || '').trim(),
@@ -1626,8 +1744,8 @@ Dedicated account lead</textarea>
               <input name="deliveryDate" type="date" required value="${todayStr}" class="input" />
             </div>
             <div>
-              <label class="field-label">Contract Value (USD)</label>
-              <input name="contractValue" type="number" min="1" required value="25000" class="input font-mono" />
+              <label class="field-label">Contract Value (INR)</label>
+              <input name="contractValue" type="number" min="1" required value="50000" class="input font-mono" />
             </div>
             <div>
               <label class="field-label">Outcome</label>
@@ -1761,10 +1879,10 @@ Dedicated account lead</textarea>
               data: comparisonChartData,
               labelKey: 'metric',
               series: sameVendor
-                ? [{ key: 'a', name: vendorA.vendorName, color: '#2563EB' }]
+                ? [{ key: 'a', name: vendorA.vendorName, color: '#2563EB', darkColor: '#60A5FA' }]
                 : [
-                    { key: 'a', name: vendorA.vendorName, color: '#2563EB' },
-                    { key: 'b', name: vendorB.vendorName, color: '#7C3AED' },
+                    { key: 'a', name: vendorA.vendorName, color: '#2563EB', darkColor: '#60A5FA' },
+                    { key: 'b', name: vendorB.vendorName, color: '#7C3AED', darkColor: '#A78BFA' },
                   ],
               domainMax: 100,
               valueFormatter: (v) => `${v}`,
@@ -1909,20 +2027,24 @@ Dedicated account lead</textarea>
         </div>
 
         <div class="flex flex-wrap gap-2 border-b bg-slate-50 px-5 py-3">
-          ${filteredDirectory
-            .map((v) => {
-              const active = dossierVendor.vendorId === v.vendorId;
-              return `
-              <button
-                type="button"
-                data-vc-tab="${escapeHtml(v.vendorId)}"
-                class="btn btn-sm ${active ? 'btn-dark' : 'btn-outline'}"
-              >
-                ${escapeHtml(v.vendorName)}${v.relationshipStage === 'Pre-Evaluation Candidate' ? ' (Candidate)' : ''}
-              </button>
-            `;
-            })
-            .join('')}
+          ${
+            filteredDirectory.length === 0
+              ? `<span class="text-xs text-slate-500">No vendors match your directory filter. Showing active comparison profile below.</span>`
+              : filteredDirectory
+                  .map((v) => {
+                    const active = dossierVendor.vendorId === v.vendorId;
+                    return `
+                    <button
+                      type="button"
+                      data-vc-tab="${escapeHtml(v.vendorId)}"
+                      class="btn btn-sm ${active ? 'btn-dark' : 'btn-outline'}"
+                    >
+                      ${escapeHtml(v.vendorName)}${v.relationshipStage === 'Pre-Evaluation Candidate' ? ' (Candidate)' : ''}
+                    </button>
+                  `;
+                  })
+                  .join('')
+          }
         </div>
 
         <div class="p-5 space-y-4">

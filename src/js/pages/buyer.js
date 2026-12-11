@@ -10,7 +10,6 @@ import {
   renderStatusBadge,
   renderThreeWayMatchCard,
 } from '../components.js';
-import { MONTHLY_PERFORMANCE_SERIES } from '../data.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import {
@@ -53,15 +52,23 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
 
   const totalVendors = vendors.length;
   const activePOs = purchaseOrders.filter((p) =>
-    ['Pending Response', 'Accepted', 'In Transit'].includes(p.status)
+    ['Pending', 'Pending Response', 'Accepted', 'Processing', 'In Transit', 'Delayed'].includes(p.status)
   ).length;
   const pendingDeliveries = deliveries.filter((d) => d.status !== 'Delivered').length;
   const invoicesAwaitingApproval = invoices.filter((i) =>
-    ['Submitted', 'Under Review'].includes(i.status)
+    ['Pending', 'Submitted', 'Under Review', 'Overdue'].includes(i.status)
   ).length;
-  const totalOutstandingPayments = payments
-    .filter((p) => p.status !== 'Paid')
-    .reduce((sum, p) => sum + p.amount, 0);
+  const totalOutstandingPayments = invoices
+    .filter((i) => !['Paid', 'Rejected'].includes(i.status))
+    .reduce((sum, i) => sum + i.billedAmount, 0);
+
+  const overviewChartData = vendors.map((v) => ({
+    name: v.shortName || v.name,
+    onTimeRate: v.onTimeRate,
+    qualityScore: v.qualityScore,
+    fulfilmentRate: v.fulfilmentRate ?? 0,
+    overallScore: v.overallScore,
+  }));
 
   const recentPOs = purchaseOrders.slice(0, 5);
   const recentInvoices = invoices.slice(0, 5);
@@ -69,14 +76,37 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
     (d) => d.status === 'Delayed' || d.status === 'In Transit' || d.status === 'Scheduled'
   );
 
+  const activeVendorsCount = vendors.filter((v) => v.status === 'Active').length;
+  const inactiveVendorsCount = vendors.filter((v) => v.status === 'Inactive').length;
+  const underReviewVendorsCount = vendors.filter((v) => v.status === 'Under Review').length;
+  const delayedDeliveriesCount = deliveries.filter((d) => d.status === 'Delayed').length;
+  const totalPOVolume = purchaseOrders.reduce((s, po) => s + po.totalAmount, 0);
+
   const html = `
     <div class="space-y-6">
+      <section class="overview-hero">
+        <div class="min-w-0">
+          <h2 class="overview-hero-title">Procurement &amp; Accounts Payable Command</h2>
+          <div class="overview-hero-meta">
+            <span>${activeVendorsCount} Active Suppliers</span>
+            <span aria-hidden="true">&middot;</span>
+            <span class="tabular-nums">${formatCurrency(totalPOVolume)} Committed PO Volume</span>
+            <span aria-hidden="true">&middot;</span>
+            <span class="tabular-nums">${invoicesAwaitingApproval} Invoices In Queue</span>
+          </div>
+        </div>
+        <button type="button" data-nav="/buyer/purchase-orders" class="btn btn-md btn-gradient">
+          ${icon('plus', 'icon-sm')}
+          <span>Manage Purchase Orders</span>
+        </button>
+      </section>
+
       <!-- 5 Required Buyer Overview KPIs -->
       <div class="grid grid-cols-1 sm-grid-2 xl-grid-5 gap-4">
         ${renderStatCard({
           title: 'Total Vendors',
           value: totalVendors,
-          subtitle: `${vendors.filter((v) => v.status === 'Active').length} active partners`,
+          subtitle: `${activeVendorsCount} active · ${inactiveVendorsCount} inactive${underReviewVendorsCount > 0 ? ` · ${underReviewVendorsCount} review` : ''}`,
           iconName: 'building-2',
           accent: 'blue',
           navTo: '/buyer/vendors',
@@ -84,7 +114,7 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
         ${renderStatCard({
           title: 'Active Purchase Orders',
           value: activePOs,
-          subtitle: 'Open or in fulfillment',
+          subtitle: 'Pending, processing, or in transit',
           iconName: 'shopping-cart',
           accent: 'purple',
           navTo: '/buyer/purchase-orders',
@@ -92,7 +122,7 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
         ${renderStatCard({
           title: 'Pending Deliveries',
           value: pendingDeliveries,
-          subtitle: `${deliveries.filter((d) => d.status === 'Delayed').length} delayed shipment`,
+          subtitle: `${delayedDeliveriesCount} delayed shipment${delayedDeliveriesCount === 1 ? '' : 's'}`,
           iconName: 'truck',
           accent: 'amber',
           navTo: '/buyer/deliveries',
@@ -100,7 +130,7 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
         ${renderStatCard({
           title: 'Invoices Awaiting Approval',
           value: invoicesAwaitingApproval,
-          subtitle: 'Pending 3-way sign-off',
+          subtitle: 'Pending, under review & overdue',
           iconName: 'file-warning',
           accent: 'blue',
           navTo: '/buyer/invoices',
@@ -108,7 +138,7 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
         ${renderStatCard({
           title: 'Total Outstanding Payments',
           value: formatCurrency(totalOutstandingPayments),
-          subtitle: `${payments.filter((p) => p.status === 'Overdue').length} overdue payout`,
+          subtitle: `${payments.filter((p) => p.status === 'Overdue').length} overdue · ${payments.filter((p) => p.status === 'Pending').length} pending`,
           iconName: 'credit-card',
           accent: 'red',
           navTo: '/buyer/payments',
@@ -120,9 +150,9 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
         <div class="card card-p5 lg-col-span-8">
           <div class="card-header">
             <div>
-              <h2 class="section-title">Vendor Performance Trajectory</h2>
+              <h2 class="section-title">Vendor Performance Overview</h2>
               <p class="section-subtitle">
-                6-month supplier SLA average across On-Time Delivery, Quality &amp; Invoice Accuracy
+                Weighted supplier scorecard across Delivery (40%), Quality (30%), Fulfilment (20%) &amp; Overall Score
               </p>
             </div>
             <button type="button" data-nav="/buyer/performance" class="btn-link-blue">
@@ -132,19 +162,21 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
           </div>
           <div class="mt-4 h-72 w-full">
             ${
-              MONTHLY_PERFORMANCE_SERIES.length === 0
+              overviewChartData.length === 0
                 ? `<div class="empty-box h-full">
                     <p class="text-sm font-medium text-slate-700">No vendor performance history yet</p>
                     <p class="mt-1 text-xs text-slate-500">
-                      Add vendors and complete purchase orders to track SLA performance trends.
+                      Registered vendors and completed purchase orders populate SLA performance trends.
                     </p>
                   </div>`
                 : renderBarChartSvg({
-                    data: MONTHLY_PERFORMANCE_SERIES,
-                    labelKey: 'month',
+                    data: overviewChartData,
+                    labelKey: 'name',
                     series: [
-                      { key: 'onTimeRate', name: 'On-Time Delivery %', color: '#2563EB' },
-                      { key: 'invoiceAccuracy', name: 'Invoice Match Accuracy %', color: '#7C3AED' },
+                      { key: 'onTimeRate', name: 'Delivery (40%)', color: '#2563EB', darkColor: '#60A5FA' },
+                      { key: 'qualityScore', name: 'Quality (30%)', color: '#7C3AED', darkColor: '#A78BFA' },
+                      { key: 'fulfilmentRate', name: 'Fulfilment (20%)', color: '#0284C7', darkColor: '#38BDF8' },
+                      { key: 'overallScore', name: 'Overall Score %', color: '#059669', darkColor: '#34D399' },
                     ],
                     domainMax: 100,
                     valueFormatter: (v) => `${v}%`,
@@ -303,8 +335,8 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
             <thead>
               <tr>
                 <th>Vendor</th>
-                <th>Primary Contact</th>
-                <th>Category &amp; Terms</th>
+                <th>Contact Person</th>
+                <th>Location &amp; Rating</th>
                 <th>Status</th>
                 <th class="text-right">Action</th>
               </tr>
@@ -326,8 +358,8 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
                         <p class="text-xs text-slate-500">${escapeHtml(v.email)}</p>
                       </td>
                       <td class="text-xs text-slate-600">
-                        <p>${escapeHtml(v.category)}</p>
-                        <p class="font-mono text-slate-500">${escapeHtml(v.paymentTerms)}</p>
+                        <p class="font-medium text-slate-800">${escapeHtml(v.location || '—')}</p>
+                        <p class="font-mono text-slate-500">Rating: ${v.rating ?? Math.round(v.overallScore)}%</p>
                       </td>
                       <td>${renderStatusBadge(v.status)}</td>
                       <td class="text-right">
@@ -378,6 +410,7 @@ export function renderVendorManagementPage({ rerender }) {
       !q ||
       v.name.toLowerCase().includes(q) ||
       v.id.toLowerCase().includes(q) ||
+      (v.location || '').toLowerCase().includes(q) ||
       v.category.toLowerCase().includes(q) ||
       v.contactName.toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
@@ -386,24 +419,26 @@ export function renderVendorManagementPage({ rerender }) {
   const openEditVendorModal = (vendor) => {
     openModal({
       title: `Manage Vendor · ${vendor.id}`,
-      subtitle: 'Update supplier approval status, payment terms, and contact details.',
+      subtitle: 'Update supplier approval status, location, payment terms, and contact details.',
       bodyHtml: `
         <form id="edit-vendor-form" class="space-y-4">
           <div class="grid grid-cols-1 sm-grid-2 gap-4">
             <div>
-              <label class="field-label">Company Name</label>
+              <label class="field-label">Vendor Name</label>
               <input name="name" type="text" required value="${escapeHtml(vendor.name)}" class="input" />
             </div>
             <div>
               <label class="field-label">Category</label>
               <select name="category" class="select">
                 ${[
-                  'Logistics & Freight',
-                  'IT & Cloud Services',
+                  'Industrial & Logistics',
+                  'Wholesale & Trading',
+                  'Manufacturing & Assembly',
                   'Hardware & Equipment',
-                  'Facilities Management',
-                  'Workplace & Supplies',
+                  'Precision Components',
                   'Packaging & Supply',
+                  'Logistics & Distribution',
+                  'Facilities & Services',
                 ]
                   .map(
                     (c) => `<option ${vendor.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
@@ -412,8 +447,12 @@ export function renderVendorManagementPage({ rerender }) {
               </select>
             </div>
             <div>
-              <label class="field-label">Contact Name</label>
+              <label class="field-label">Contact Person</label>
               <input name="contactName" type="text" required value="${escapeHtml(vendor.contactName)}" class="input" />
+            </div>
+            <div>
+              <label class="field-label">Location</label>
+              <input name="location" type="text" required value="${escapeHtml(vendor.location || '')}" class="input" />
             </div>
             <div>
               <label class="field-label">Contact Email</label>
@@ -424,7 +463,7 @@ export function renderVendorManagementPage({ rerender }) {
               <input name="phone" type="text" required value="${escapeHtml(vendor.phone)}" class="input" />
             </div>
             <div>
-              <label class="field-label">Tax ID / EIN</label>
+              <label class="field-label">GSTIN / Tax ID</label>
               <input name="taxId" type="text" required value="${escapeHtml(vendor.taxId)}" class="input font-mono" />
             </div>
             <div>
@@ -435,10 +474,10 @@ export function renderVendorManagementPage({ rerender }) {
                   .join('')}
               </select>
             </div>
-            <div>
+            <div class="sm-col-span-2">
               <label class="field-label">Account Status</label>
               <select name="status" class="select">
-                ${['Active', 'Under Review', 'Suspended']
+                ${['Active', 'Inactive', 'Under Review', 'Suspended']
                   .map((s) => `<option value="${s}" ${vendor.status === s ? 'selected' : ''}>${s}</option>`)
                   .join('')}
               </select>
@@ -463,6 +502,7 @@ export function renderVendorManagementPage({ rerender }) {
             name: String(fd.get('name') || ''),
             category: String(fd.get('category') || ''),
             contactName: String(fd.get('contactName') || ''),
+            location: String(fd.get('location') || ''),
             email: String(fd.get('email') || ''),
             phone: String(fd.get('phone') || ''),
             taxId: String(fd.get('taxId') || ''),
@@ -483,8 +523,8 @@ export function renderVendorManagementPage({ rerender }) {
         tableId: 'vendors',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search vendor, ID, category, or contact...',
-        filterOptions: ['All', 'Active', 'Under Review', 'Suspended'],
+        searchPlaceholder: 'Search vendor ID, name, location, or contact...',
+        filterOptions: ['All', 'Active', 'Inactive', 'Under Review', 'Suspended'],
         activeFilter: status,
         emptyTitle: 'No registered vendors found',
         emptyDescription:
@@ -492,18 +532,20 @@ export function renderVendorManagementPage({ rerender }) {
         emptyActionHtml: `<button type="button" id="clear-vendor-filters" class="btn btn-md btn-outline">Clear Filters</button>`,
         columns: [
           {
+            header: 'Vendor ID',
+            render: (v) => `<span class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(v.id)}</span>`,
+          },
+          {
             header: 'Vendor Name',
             render: (v) => `
               <div>
                 <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
-                <p class="text-xs text-slate-500">
-                  <span class="font-mono">${escapeHtml(v.id)}</span> · ${escapeHtml(v.category)}
-                </p>
+                <p class="text-xs text-slate-500">${escapeHtml(v.category)}</p>
               </div>
             `,
           },
           {
-            header: 'Primary Contact',
+            header: 'Contact Person',
             render: (v) => `
               <div>
                 <p class="text-slate-800">${escapeHtml(v.contactName)}</p>
@@ -512,18 +554,13 @@ export function renderVendorManagementPage({ rerender }) {
             `,
           },
           {
-            header: 'Terms',
-            render: (v) => `<span class="font-mono text-xs text-slate-700">${escapeHtml(v.paymentTerms)}</span>`,
+            header: 'Location',
+            render: (v) => `<span class="text-slate-800">${escapeHtml(v.location || '—')}</span>`,
           },
           {
-            header: 'Performance',
+            header: 'Rating',
             align: 'right',
-            render: (v) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${v.overallScore}/100</span>`,
-          },
-          {
-            header: 'YTD Spend',
-            align: 'right',
-            render: (v) => `<span class="font-mono font-medium text-slate-900 tabular-nums">${formatCurrency(v.totalSpend)}</span>`,
+            render: (v) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${v.rating ?? Math.round(v.overallScore)}%</span>`,
           },
           {
             header: 'Status',
@@ -624,7 +661,7 @@ export function renderPurchaseOrderManagementPage({ rerender }) {
           <input type="text" required placeholder="Item description" value="${escapeHtml(item.description)}" data-item-idx="${idx}" data-item-field="description" class="col-span-12 sm-col-span-5 input text-xs" style="padding:0.375rem 0.625rem;" />
           <input type="number" min="1" required value="${item.quantity}" data-item-idx="${idx}" data-item-field="quantity" class="col-span-5 sm-col-span-2 input font-mono text-xs" style="padding:0.375rem 0.625rem;" />
           <input type="number" min="1" required value="${item.unitPrice}" data-item-idx="${idx}" data-item-field="unitPrice" class="col-span-5 sm-col-span-2 input font-mono text-xs" style="padding:0.375rem 0.625rem;" />
-          <button type="button" data-remove-idx="${idx}" aria-label="Remove item" class="col-span-2 sm-col-span-1 flex justify-center text-slate-400">
+          <button type="button" data-remove-idx="${idx}" ${draftItems.length <= 1 ? 'disabled' : ''} aria-label="Remove item" class="col-span-2 sm-col-span-1 flex justify-center btn-icon delete" style="${draftItems.length <= 1 ? 'opacity:0.35;cursor:not-allowed;' : ''}">
             ${icon('trash-2', 'icon-md')}
           </button>
         </div>
@@ -678,7 +715,7 @@ export function renderPurchaseOrderManagementPage({ rerender }) {
                       ${vendors
                         .map(
                           (v) =>
-                            `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)} (${escapeHtml(v.paymentTerms)})</option>`
+                            `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)} (${escapeHtml(v.paymentTerms)}${v.status !== 'Active' ? ` · ${escapeHtml(v.status)}` : ''})</option>`
                         )
                         .join('')}
                     </select>`
@@ -713,7 +750,7 @@ export function renderPurchaseOrderManagementPage({ rerender }) {
           <div class="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
             <div>
               <p class="text-xs text-slate-500">Total Purchase Order Value</p>
-              <p id="po-draft-total" class="font-display text-xl font-bold text-slate-900 tabular-nums">$2,500</p>
+              <p id="po-draft-total" class="font-display text-xl font-bold text-slate-900 tabular-nums">${formatCurrency(2500)}</p>
             </div>
             <div class="flex gap-3">
               <button type="button" id="create-po-cancel" class="btn btn-md btn-outline">Cancel</button>
@@ -822,8 +859,8 @@ export function renderPurchaseOrderManagementPage({ rerender }) {
         tableId: 'pos',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search PO number, title, or vendor...',
-        filterOptions: ['All', 'Pending Response', 'Accepted', 'In Transit', 'Delivered', 'Rejected', 'Closed'],
+        searchPlaceholder: 'Search PO ID, vendor, or title...',
+        filterOptions: ['All', 'Pending', 'Processing', 'In Transit', 'Delayed', 'Delivered', 'Closed'],
         activeFilter: status,
         rightActionsHtml: `
           <button type="button" id="open-create-po-btn" class="btn btn-md btn-primary">
@@ -833,29 +870,28 @@ export function renderPurchaseOrderManagementPage({ rerender }) {
         `,
         columns: [
           {
-            header: 'PO Number',
+            header: 'PO ID',
             render: (po) => `<span class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(po.id)}</span>`,
           },
           {
-            header: 'Order Title & Vendor',
+            header: 'Vendor',
             render: (po) => `
               <div>
-                <p class="font-medium text-slate-900">${escapeHtml(po.title)}</p>
-                <p class="text-xs text-slate-500">${escapeHtml(po.vendorName)} · ${escapeHtml(po.category)}</p>
+                <p class="font-medium text-slate-900">${escapeHtml(po.vendorName)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(po.title)}</p>
               </div>
             `,
+          },
+          {
+            header: 'Order Date',
+            render: (po) => `<span class="tabular-nums text-slate-700">${formatDate(po.issueDate)}</span>`,
           },
           {
             header: 'Expected Delivery',
-            render: (po) => `
-              <div>
-                <p class="text-slate-800 tabular-nums">${formatDate(po.expectedDeliveryDate)}</p>
-                <p class="text-xs text-slate-500">Issued ${formatDate(po.issueDate)}</p>
-              </div>
-            `,
+            render: (po) => `<span class="tabular-nums text-slate-800">${formatDate(po.expectedDeliveryDate)}</span>`,
           },
           {
-            header: 'PO Total',
+            header: 'Order Amount',
             align: 'right',
             render: (po) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrency(po.totalAmount)}</span>`,
           },
@@ -1028,7 +1064,7 @@ export function renderGoodsReceiptPage({ rerender }) {
   const q = search.trim().toLowerCase();
 
   const inspectablePOs = purchaseOrders.filter((po) =>
-    ['Accepted', 'In Transit', 'Delivered'].includes(po.status)
+    ['Pending', 'Processing', 'Accepted', 'In Transit', 'Delayed', 'Delivered'].includes(po.status)
   );
 
   const filtered = grns.filter((g) => {
@@ -1055,7 +1091,7 @@ export function renderGoodsReceiptPage({ rerender }) {
               <label class="field-label">Purchase Order</label>
               ${
                 inspectablePOs.length === 0
-                  ? `<p class="alert alert-amber">No accepted or delivered Purchase Orders available for inspection yet.</p>`
+                  ? `<p class="alert alert-amber">No active or delivered Purchase Orders available for inspection yet.</p>`
                   : `<select id="grn-po-select" name="poId" class="select">
                       ${inspectablePOs
                         .map(
@@ -1068,7 +1104,7 @@ export function renderGoodsReceiptPage({ rerender }) {
             </div>
             <div>
               <label class="field-label">QA Inspector</label>
-              <input name="inspectorName" type="text" required value="Elena Rostova" class="input" />
+              <input name="inspectorName" type="text" required value="Vikram Rao" class="input" />
             </div>
             <div>
               <label class="field-label">Received Qty</label>
@@ -1098,23 +1134,37 @@ export function renderGoodsReceiptPage({ rerender }) {
         </form>
       `,
       onMount: (slot) => {
+        const receivedEl = slot.querySelector('#grn-received');
+        const acceptedEl = slot.querySelector('#grn-accepted');
+        const clearQtyValidity = () => acceptedEl?.setCustomValidity('');
+        receivedEl?.addEventListener('input', clearQtyValidity);
+        acceptedEl?.addEventListener('input', clearQtyValidity);
+
         slot.querySelector('#grn-po-select')?.addEventListener('change', (e) => {
           const po = purchaseOrders.find((p) => p.id === e.target.value);
           if (po) {
             const total = po.items.reduce((s, i) => s + Number(i.quantity), 0);
-            slot.querySelector('#grn-received').value = total;
-            slot.querySelector('#grn-accepted').value = total;
+            receivedEl.value = total;
+            acceptedEl.value = total;
+            clearQtyValidity();
           }
         });
         slot.querySelector('#grn-cancel-btn')?.addEventListener('click', closeModal);
         slot.querySelector('#grn-form')?.addEventListener('submit', (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
+          const receivedQty = Number(fd.get('receivedQty') || 0);
+          const acceptedQty = Number(fd.get('acceptedQty') || 0);
+          if (acceptedQty > receivedQty) {
+            acceptedEl?.setCustomValidity('Accepted quantity cannot exceed received quantity.');
+            acceptedEl?.reportValidity();
+            return;
+          }
           store.logGoodsReceipt({
             poId: String(fd.get('poId') || ''),
             inspectorName: String(fd.get('inspectorName') || ''),
-            receivedQty: Number(fd.get('receivedQty') || 0),
-            acceptedQty: Number(fd.get('acceptedQty') || 0),
+            receivedQty,
+            acceptedQty,
             inspectionStatus: String(fd.get('inspectionStatus') || 'Passed'),
             notes: String(fd.get('notes') || ''),
           });
@@ -1213,21 +1263,27 @@ export function renderVendorPerformancePage({ rerender }) {
     }
   }
 
+  const rankedVendors = [...vendors].sort((a, b) => b.overallScore - a.overallScore);
+  const rankMap = new Map(rankedVendors.map((v, idx) => [v.id, idx + 1]));
+
   const chartData = vendors.map((v) => ({
-    name: v.name.split(' ')[0],
+    name: v.shortName || v.name,
     onTimeRate: v.onTimeRate,
     qualityScore: v.qualityScore,
+    fulfilmentRate: v.fulfilmentRate ?? 0,
     invoiceAccuracy: v.invoiceAccuracy,
+    overallScore: v.overallScore,
   }));
 
-  const filtered = [...vendors]
-    .sort((a, b) => b.overallScore - a.overallScore)
-    .filter((v) => {
-      const matchesStatus = status === 'All' || v.status === status;
-      const matchesSearch =
-        !q || v.name.toLowerCase().includes(q) || v.category.toLowerCase().includes(q);
-      return matchesStatus && matchesSearch;
-    });
+  const filtered = rankedVendors.filter((v) => {
+    const matchesStatus = status === 'All' || v.status === status;
+    const matchesSearch =
+      !q ||
+      v.name.toLowerCase().includes(q) ||
+      (v.location || '').toLowerCase().includes(q) ||
+      v.category.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
 
   const openRatingModal = (po) => {
     const existing = dealRatings.find((r) => r.poId === po.id);
@@ -1271,7 +1327,7 @@ export function renderVendorPerformancePage({ rerender }) {
         <form id="deal-rating-form" class="space-y-4">
           <div id="star-pickers-host" class="space-y-2.5"></div>
           <label class="flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium text-slate-700 cursor-pointer">
-            <input name="wouldRehire" type="checkbox" ${existing?.wouldRehire ?? true ? 'checked' : ''} style="width:1rem;height:1rem;" />
+            <input name="wouldRehire" type="checkbox" ${(existing?.wouldRehire ?? true) ? 'checked' : ''} style="width:1rem;height:1rem;" />
             <span>Would partner with this vendor again on future orders</span>
           </label>
           <div>
@@ -1317,11 +1373,15 @@ export function renderVendorPerformancePage({ rerender }) {
       <div class="card card-p5">
         <div class="card-header">
           <div>
-            <h2 class="section-title">Supplier SLA Comparison</h2>
+            <h2 class="section-title">Vendor Performance Chart &amp; Weighted Scoring</h2>
             <p class="section-subtitle">
-              Side-by-side vendor reliability across On-Time Delivery, QA Inspection, and 3-Way Match Accuracy
+              Formula: Score = (Delivery × 0.40) + (Quality × 0.30) + (Fulfilment × 0.20) + (Invoice Accuracy × 0.10)
             </p>
           </div>
+          <span class="status-badge badge-blue">
+            ${icon('award', 'icon-sm')}
+            <span>${vendors.length} Ranked Vendors</span>
+          </span>
         </div>
         <div class="mt-4 h-72 w-full">
           ${
@@ -1329,16 +1389,18 @@ export function renderVendorPerformancePage({ rerender }) {
               ? `<div class="empty-box h-full">
                   <p class="text-sm font-medium text-slate-700">No vendor scorecard data yet</p>
                   <p class="mt-1 text-xs text-slate-500">
-                    Registered vendors appear here to compare SLA delivery, quality, and invoice accuracy scores.
+                    Registered vendors appear here to compare delivery, quality, fulfilment, and invoice accuracy scores.
                   </p>
                 </div>`
               : renderBarChartSvg({
                   data: chartData,
                   labelKey: 'name',
                   series: [
-                    { key: 'onTimeRate', name: 'On-Time %', color: '#2563EB' },
-                    { key: 'qualityScore', name: 'Quality %', color: '#7C3AED' },
-                    { key: 'invoiceAccuracy', name: 'Invoice Accuracy %', color: '#0F172A' },
+                    { key: 'onTimeRate', name: 'Delivery (40%)', color: '#2563EB', darkColor: '#60A5FA' },
+                    { key: 'qualityScore', name: 'Quality (30%)', color: '#7C3AED', darkColor: '#A78BFA' },
+                    { key: 'fulfilmentRate', name: 'Fulfilment (20%)', color: '#0284C7', darkColor: '#38BDF8' },
+                    { key: 'invoiceAccuracy', name: 'Invoice Accuracy (10%)', color: '#D97706', darkColor: '#FBBF24' },
+                    { key: 'overallScore', name: 'Overall Score', color: '#059669', darkColor: '#34D399' },
                   ],
                   domainMax: 100,
                   valueFormatter: (v) => `${v}%`,
@@ -1429,32 +1491,41 @@ export function renderVendorPerformancePage({ rerender }) {
         data: filtered,
         searchQuery: search,
         searchPlaceholder: 'Search vendor scorecard...',
-        filterOptions: ['All', 'Active', 'Under Review', 'Suspended'],
+        filterOptions: ['All', 'Active', 'Inactive', 'Under Review', 'Suspended'],
         activeFilter: status,
         columns: [
+          {
+            header: 'Rank',
+            render: (v) => `<span class="font-mono text-xs font-bold text-slate-700 tabular-nums">#${rankMap.get(v.id) || '-'}</span>`,
+          },
           {
             header: 'Vendor',
             render: (v) => `
               <div>
-                <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
-                <p class="text-xs text-slate-500">${escapeHtml(v.category)}</p>
+                <p class="font-semibold text-slate-900">${escapeHtml(v.shortName || v.name)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(v.location || v.category)}</p>
               </div>
             `,
           },
           {
-            header: 'On-Time Delivery',
+            header: 'Delivery (40%)',
             align: 'right',
-            render: (v) => `<span class="font-mono tabular-nums">${v.onTimeRate}%</span>`,
+            render: (v) => `<span class="font-mono tabular-nums">${v.onTimeRate}</span>`,
           },
           {
-            header: 'QA Pass Rate',
+            header: 'Quality (30%)',
             align: 'right',
-            render: (v) => `<span class="font-mono tabular-nums">${v.qualityScore}%</span>`,
+            render: (v) => `<span class="font-mono tabular-nums">${v.qualityScore}</span>`,
           },
           {
-            header: 'Invoice Accuracy',
+            header: 'Fulfilment (20%)',
             align: 'right',
-            render: (v) => `<span class="font-mono tabular-nums">${v.invoiceAccuracy}%</span>`,
+            render: (v) => `<span class="font-mono tabular-nums">${v.fulfilmentRate ?? 0}</span>`,
+          },
+          {
+            header: 'Invoice Accuracy (10%)',
+            align: 'right',
+            render: (v) => `<span class="font-mono tabular-nums">${v.invoiceAccuracy}</span>`,
           },
           {
             header: 'Deal Rating',
@@ -1466,9 +1537,9 @@ export function renderVendorPerformancePage({ rerender }) {
             },
           },
           {
-            header: 'Composite Score',
+            header: 'Overall Score',
             align: 'right',
-            render: (v) => `<span class="font-mono font-bold text-blue-700 tabular-nums">${v.overallScore}/100</span>`,
+            render: (v) => `<span class="font-mono font-bold text-blue-700 tabular-nums">${Number(v.overallScore || 0).toFixed(1)}%</span>`,
           },
           {
             header: 'Standing',
@@ -1533,7 +1604,7 @@ export function renderInvoiceManagementPage({ rerender }) {
               : ''
           }
           ${
-            ['Submitted', 'Under Review'].includes(inv.status)
+            ['Pending', 'Submitted', 'Under Review', 'Overdue'].includes(inv.status)
               ? `<div id="inv-action-bar" class="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
                   <button type="button" id="inv-reject-start-btn" class="btn btn-md btn-danger-soft">
                     ${icon('x-circle', 'icon-md')}
@@ -1588,49 +1659,42 @@ export function renderInvoiceManagementPage({ rerender }) {
         tableId: 'invoices',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search invoice #, PO #, or vendor...',
-        filterOptions: ['All', 'Under Review', 'Approved', 'Rejected', 'Paid'],
+        searchPlaceholder: 'Search invoice ID, PO ID, or vendor...',
+        filterOptions: ['All', 'Pending', 'Under Review', 'Overdue', 'Approved', 'Rejected', 'Paid'],
         activeFilter: status,
         columns: [
           {
-            header: 'Invoice / PO',
+            header: 'Invoice ID',
             render: (inv) => `
               <div>
                 <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(inv.invoiceNumber)}</p>
-                <p class="font-mono text-xs text-slate-500">${escapeHtml(inv.poId)} · ${escapeHtml(inv.grnId || 'No GRN')}</p>
+                <p class="font-mono text-xs text-slate-500">${escapeHtml(inv.grnId || 'No GRN')}</p>
               </div>
             `,
           },
           {
             header: 'Vendor',
-            render: (inv) => `
-              <div>
-                <p class="font-medium text-slate-900">${escapeHtml(inv.vendorName)}</p>
-                <p class="text-xs text-slate-500">Due ${formatDate(inv.dueDate)}</p>
-              </div>
-            `,
+            render: (inv) => `<span class="font-medium text-slate-900">${escapeHtml(inv.vendorName)}</span>`,
           },
           {
-            header: 'PO / GRN Value',
-            align: 'right',
-            render: (inv) => `
-              <div class="font-mono text-xs tabular-nums">
-                <p class="text-slate-900">PO: ${formatCurrencyExact(inv.poAmount)}</p>
-                <p class="text-slate-500">GRN: ${inv.grnId ? formatCurrencyExact(inv.grnAmount) : 'Pending'}</p>
-              </div>
-            `,
+            header: 'PO ID',
+            render: (inv) => `<span class="font-mono text-xs font-semibold text-slate-700 tabular-nums">${escapeHtml(inv.poId)}</span>`,
           },
           {
-            header: 'Billed Total',
+            header: 'Invoice Amount',
             align: 'right',
             render: (inv) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrencyExact(inv.billedAmount)}</span>`,
+          },
+          {
+            header: 'Invoice Date',
+            render: (inv) => `<span class="tabular-nums text-slate-800">${formatDate(inv.submittedDate)}</span>`,
           },
           {
             header: '3-Way Match',
             render: (inv) => renderStatusBadge(inv.matchStatus),
           },
           {
-            header: 'Approval Status',
+            header: 'Status',
             render: (inv) => renderStatusBadge(inv.status),
           },
           {
@@ -1664,18 +1728,24 @@ export function renderInvoiceManagementPage({ rerender }) {
 
 /* 8. PAYMENT MANAGEMENT */
 export function renderPaymentManagementPage({ rerender }) {
-  const { payments } = store.snapshot;
+  const { payments, invoices } = store.snapshot;
   const { search, status } = uiState.payments;
   const q = search.trim().toLowerCase();
 
-  const totalPending = payments.filter((p) => p.status !== 'Paid').reduce((s, p) => s + p.amount, 0);
-  const totalOverdue = payments.filter((p) => p.status === 'Overdue').reduce((s, p) => s + p.amount, 0);
+  const invoiceMap = new Map(invoices.map((inv) => [inv.id, inv]));
+  const totalPending = payments
+    .filter((p) => p.status === 'Pending' || p.status === 'Scheduled')
+    .reduce((s, p) => s + (p.amount > 0 ? p.amount : invoiceMap.get(p.invoiceId)?.billedAmount || 0), 0);
+  const totalOverdue = payments
+    .filter((p) => p.status === 'Overdue')
+    .reduce((s, p) => s + (p.amount > 0 ? p.amount : invoiceMap.get(p.invoiceId)?.billedAmount || 0), 0);
   const totalSettled = payments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0);
 
   const filtered = payments.filter((p) => {
     const matchesStatus = status === 'All' || p.status === status;
     const matchesSearch =
       !q ||
+      p.id.toLowerCase().includes(q) ||
       p.invoiceNumber.toLowerCase().includes(q) ||
       p.vendorName.toLowerCase().includes(q) ||
       p.referenceCode.toLowerCase().includes(q);
@@ -1683,23 +1753,25 @@ export function renderPaymentManagementPage({ rerender }) {
   });
 
   const openSettleModal = (payment) => {
-    const defaultRef = `SETTLE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+    const defaultRef = `UTR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
+    const releaseAmount =
+      payment.amount > 0 ? payment.amount : invoiceMap.get(payment.invoiceId)?.billedAmount || 0;
     openModal({
-      title: `Release Payment · ${payment.invoiceNumber}`,
-      subtitle: `${payment.vendorName} · ${formatCurrencyExact(payment.amount)}`,
+      title: `Release Payment · ${payment.id}`,
+      subtitle: `${payment.vendorName} · ${payment.invoiceNumber} · ${formatCurrencyExact(releaseAmount)}`,
       size: 'md',
       bodyHtml: `
         <form id="settle-form" class="space-y-4">
           <div>
             <label class="field-label">Payment Method</label>
             <select name="method" class="select">
-              <option value="ACH Transfer" ${payment.method === 'ACH Transfer' ? 'selected' : ''}>ACH Transfer</option>
-              <option value="Wire Transfer" ${payment.method === 'Wire Transfer' ? 'selected' : ''}>Wire Transfer</option>
-              <option value="Corporate Card" ${payment.method === 'Corporate Card' ? 'selected' : ''}>Corporate Card</option>
+              <option value="NEFT / RTGS" ${payment.method === 'NEFT / RTGS' ? 'selected' : ''}>NEFT / RTGS</option>
+              <option value="RTGS Wire" ${payment.method === 'RTGS Wire' ? 'selected' : ''}>RTGS Wire</option>
+              <option value="IMPS Corporate" ${payment.method === 'IMPS Corporate' ? 'selected' : ''}>IMPS Corporate</option>
             </select>
           </div>
           <div>
-            <label class="field-label">Treasury Reference Code</label>
+            <label class="field-label">UTR / Treasury Reference Code</label>
             <input name="referenceCode" type="text" required value="${escapeHtml(defaultRef)}" class="input font-mono" />
           </div>
           <div class="modal-footer">
@@ -1715,7 +1787,7 @@ export function renderPaymentManagementPage({ rerender }) {
           const fd = new FormData(e.target);
           store.markPaymentPaid(
             payment.id,
-            String(fd.get('method') || 'ACH Transfer'),
+            String(fd.get('method') || 'NEFT / RTGS'),
             String(fd.get('referenceCode') || defaultRef)
           );
           closeModal();
@@ -1731,7 +1803,7 @@ export function renderPaymentManagementPage({ rerender }) {
         ${renderStatCard({
           title: 'Pending Disbursements',
           value: formatCurrency(totalPending),
-          subtitle: 'Approved invoices awaiting release',
+          subtitle: 'Invoices awaiting release',
           iconName: 'clock',
           accent: 'blue',
         })}
@@ -1755,18 +1827,17 @@ export function renderPaymentManagementPage({ rerender }) {
         tableId: 'payments',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search payment, invoice #, or vendor...',
-        filterOptions: ['All', 'Scheduled', 'Overdue', 'Paid'],
+        searchPlaceholder: 'Search payment ID, invoice ID, or vendor...',
+        filterOptions: ['All', 'Pending', 'Overdue', 'Rejected', 'Paid'],
         activeFilter: status,
         columns: [
           {
-            header: 'Payment / Invoice',
-            render: (p) => `
-              <div>
-                <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(p.id)}</p>
-                <p class="font-mono text-xs text-slate-500">${escapeHtml(p.invoiceNumber)}</p>
-              </div>
-            `,
+            header: 'Payment ID',
+            render: (p) => `<span class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${escapeHtml(p.id)}</span>`,
+          },
+          {
+            header: 'Invoice ID',
+            render: (p) => `<span class="font-mono text-xs font-semibold text-slate-700 tabular-nums">${escapeHtml(p.invoiceNumber)}</span>`,
           },
           {
             header: 'Vendor',
@@ -1778,18 +1849,13 @@ export function renderPaymentManagementPage({ rerender }) {
             `,
           },
           {
-            header: 'Due / Paid Date',
-            render: (p) => `
-              <div>
-                <p class="text-slate-800 tabular-nums">Due ${formatDate(p.dueDate)}</p>
-                ${p.paidDate ? `<p class="text-xs text-emerald-700 tabular-nums">Paid ${formatDate(p.paidDate)}</p>` : ''}
-              </div>
-            `,
-          },
-          {
             header: 'Amount',
             align: 'right',
             render: (p) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${formatCurrencyExact(p.amount)}</span>`,
+          },
+          {
+            header: 'Payment Date',
+            render: (p) => `<span class="tabular-nums ${p.paidDate ? 'text-emerald-700 font-medium' : 'text-slate-400'}">${p.paidDate ? formatDate(p.paidDate) : '—'}</span>`,
           },
           {
             header: 'Status',
@@ -1799,12 +1865,14 @@ export function renderPaymentManagementPage({ rerender }) {
             header: 'Settlement',
             align: 'right',
             render: (p) =>
-              p.status !== 'Paid'
-                ? `<button type="button" data-pay-id="${escapeHtml(p.id)}" class="btn btn-sm btn-primary">
-                    ${icon('check-circle-2', 'icon-sm')}
-                    <span>Release Payment</span>
-                  </button>`
-                : `<span class="text-xs font-medium text-slate-400">Settled</span>`,
+              p.status === 'Paid'
+                ? `<span class="text-xs font-medium text-slate-400">Settled</span>`
+                : p.status === 'Rejected'
+                  ? `<span class="text-xs font-medium text-red-600">Blocked</span>`
+                  : `<button type="button" data-pay-id="${escapeHtml(p.id)}" class="btn btn-sm btn-primary">
+                      ${icon('check-circle-2', 'icon-sm')}
+                      <span>Release Payment</span>
+                    </button>`,
           },
         ],
       })}
@@ -1826,13 +1894,21 @@ export function renderPaymentManagementPage({ rerender }) {
 }
 
 /* 9. REPORTS & ANALYTICS */
-const PIE_COLORS = ['#2563EB', '#7C3AED', '#0F172A', '#16A34A', '#D97706', '#0284C7'];
+const PIE_COLORS = ['#2563EB', '#7C3AED', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#14B8A6', '#F97316'];
 
 export function renderReportsAnalyticsPage() {
   const { vendors, invoices, purchaseOrders } = store.snapshot;
 
-  const categorySpend = vendors.reduce((acc, v) => {
-    acc[v.category] = (acc[v.category] || 0) + v.totalSpend;
+  const poSpendSeries = [...purchaseOrders]
+    .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
+    .map((po) => ({
+      month: po.id,
+      spend: po.totalAmount,
+    }));
+
+  const categorySpend = purchaseOrders.reduce((acc, po) => {
+    const key = po.category || 'Procurement';
+    acc[key] = (acc[key] || 0) + po.totalAmount;
     return acc;
   }, {});
   const pieData = Object.entries(categorySpend).map(([name, value]) => ({ name, value }));
@@ -1840,8 +1916,8 @@ export function renderReportsAnalyticsPage() {
   const matchedCount = invoices.filter((i) => i.matchStatus === 'Matched').length;
   const matchRate = invoices.length ? Math.round((matchedCount / invoices.length) * 100) : 100;
   const avgScore = vendors.length
-    ? Math.round(vendors.reduce((s, v) => s + v.overallScore, 0) / vendors.length)
-    : 0;
+    ? (vendors.reduce((s, v) => s + Number(v.overallScore || 0), 0) / vendors.length).toFixed(1)
+    : '0.0';
   const totalCommitted = purchaseOrders.reduce((s, po) => s + po.totalAmount, 0);
 
   const html = `
@@ -1850,7 +1926,7 @@ export function renderReportsAnalyticsPage() {
         <div>
           <h2 class="section-title">Executive Procurement &amp; AP Analytics</h2>
           <p class="section-subtitle">
-            Spend concentration, monthly procurement volume, and automated 3-way match compliance
+            Spend concentration, purchase order volume (INR), and automated 3-way match compliance
           </p>
         </div>
         <button type="button" id="export-csv-btn" class="btn btn-md btn-primary">
@@ -1872,28 +1948,28 @@ export function renderReportsAnalyticsPage() {
         </div>
         <div class="card card-p5">
           <p class="text-xs font-medium text-slate-500">Portfolio Vendor Score</p>
-          <p class="mt-2 font-display text-2xl font-bold text-purple-600 tabular-nums">${avgScore} / 100</p>
-          <p class="mt-1 text-xs text-slate-500">Weighted supplier composite</p>
+          <p class="mt-2 font-display text-2xl font-bold text-purple-600 tabular-nums">${avgScore}%</p>
+          <p class="mt-1 text-xs text-slate-500">Weighted composite across ${vendors.length} vendors</p>
         </div>
       </div>
 
       <div class="grid grid-cols-1 lg-grid-12 gap-6">
         <div class="card card-p5 lg-col-span-7">
-          <h3 class="section-title">Monthly Procurement Spend Volume</h3>
-          <p class="section-subtitle mb-4">6-month invoiced and committed spend (USD)</p>
+          <h3 class="section-title">Purchase Order Spend Volume (INR)</h3>
+          <p class="section-subtitle mb-4">Order-by-order committed value across ${purchaseOrders.length} purchase order${purchaseOrders.length === 1 ? '' : 's'}</p>
           <div class="h-72 w-full">
             ${
-              MONTHLY_PERFORMANCE_SERIES.length === 0
+              poSpendSeries.length === 0
                 ? `<div class="empty-box h-full">
-                    <p class="text-sm font-medium text-slate-700">No monthly spend history yet</p>
+                    <p class="text-sm font-medium text-slate-700">No purchase order spend history yet</p>
                     <p class="mt-1 text-xs text-slate-500">
                       Procurement spend volume will populate as purchase orders and invoices are processed.
                     </p>
                   </div>`
                 : renderBarChartSvg({
-                    data: MONTHLY_PERFORMANCE_SERIES,
+                    data: poSpendSeries,
                     labelKey: 'month',
-                    series: [{ key: 'spend', name: 'Monthly Spend', color: '#2563EB' }],
+                    series: [{ key: 'spend', name: 'PO Spend (INR)', color: '#2563EB', darkColor: '#60A5FA' }],
                     domainMax: 'auto',
                     valueFormatter: (v) => formatCurrency(v),
                   })
@@ -1903,13 +1979,13 @@ export function renderReportsAnalyticsPage() {
 
         <div class="card card-p5 lg-col-span-5">
           <h3 class="section-title">Spend by Procurement Category</h3>
-          <p class="section-subtitle mb-4">YTD supplier allocation</p>
+          <p class="section-subtitle mb-4">Committed order allocation (INR)</p>
           ${
             pieData.length === 0
               ? `<div class="empty-box h-56">
                   <p class="text-sm font-medium text-slate-700">No category spend data yet</p>
                   <p class="mt-1 text-xs text-slate-500">
-                    Registered vendors visualize spend distribution by procurement category.
+                    Purchase orders visualize spend distribution by procurement category.
                   </p>
                 </div>`
               : `<div class="h-56 w-full flex items-center justify-center">
@@ -1947,22 +2023,28 @@ export function renderReportsAnalyticsPage() {
           [
             'Vendor ID',
             'Vendor Name',
-            'Category',
-            'On-Time %',
-            'Quality %',
-            'Invoice Accuracy %',
-            'Overall Score',
-            'YTD Spend',
+            'Contact Person',
+            'Location',
+            'Rating %',
+            'Delivery (40%)',
+            'Quality (30%)',
+            'Fulfilment (20%)',
+            'Invoice Accuracy (10%)',
+            'Overall Score %',
+            'Status',
           ],
           vendors.map((v) => [
             v.id,
             v.name,
-            v.category,
+            v.contactName,
+            v.location || '',
+            v.rating ?? Math.round(v.overallScore),
             v.onTimeRate,
             v.qualityScore,
+            v.fulfilmentRate ?? 0,
             v.invoiceAccuracy,
-            v.overallScore,
-            v.totalSpend,
+            Number(v.overallScore || 0).toFixed(1),
+            v.status,
           ])
         );
         store.addToast({

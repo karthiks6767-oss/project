@@ -1,5 +1,46 @@
 import { icon, starIcon } from './icons.js';
+import { applyTheme, isDarkTheme } from './theme.js';
 import { escapeHtml, formatCurrencyExact } from './utils.js';
+
+export function renderThemeToggle() {
+  const dark = isDarkTheme();
+  return `
+    <div class="theme-toggle" role="group" aria-label="Color theme">
+      <button
+        type="button"
+        data-set-theme="light"
+        aria-pressed="${!dark}"
+        title="Switch to Light mode"
+        class="theme-toggle-btn ${!dark ? 'active' : ''}"
+      >
+        ${icon('sun', 'icon-sm')}
+        <span class="theme-toggle-label">Light</span>
+      </button>
+      <button
+        type="button"
+        data-set-theme="dark"
+        aria-pressed="${dark}"
+        title="Switch to Dark mode"
+        class="theme-toggle-btn ${dark ? 'active' : ''}"
+      >
+        ${icon('moon', 'icon-sm')}
+        <span class="theme-toggle-label">Dark</span>
+      </button>
+    </div>
+  `;
+}
+
+export function bindThemeToggles(root = document, onAfterToggle = null) {
+  root.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-set-theme');
+      applyTheme(target);
+      if (typeof onAfterToggle === 'function') {
+        onAfterToggle(target);
+      }
+    });
+  });
+}
 
 export function renderBrandLogo(variant = 'dark', compact = false) {
   return `
@@ -37,11 +78,13 @@ const STATUS_MAP = {
   Scheduled: { cls: 'badge-purple', ic: 'clock' },
   Processing: { cls: 'badge-blue', ic: 'clock' },
   Submitted: { cls: 'badge-blue', ic: 'clock' },
+  Pending: { cls: 'badge-amber', ic: 'clock' },
   'Pending Response': { cls: 'badge-amber', ic: 'clock' },
   'Under Review': { cls: 'badge-amber', ic: 'clock' },
   'Pending GRN': { cls: 'badge-amber', ic: 'clock' },
   Partial: { cls: 'badge-amber', ic: 'alert-triangle' },
   'Variance Detected': { cls: 'badge-amber', ic: 'alert-triangle' },
+  Inactive: { cls: 'badge-slate', ic: 'x-circle' },
   Delayed: { cls: 'badge-red', ic: 'alert-triangle' },
   Overdue: { cls: 'badge-red', ic: 'alert-triangle' },
   Rejected: { cls: 'badge-red', ic: 'x-circle' },
@@ -195,7 +238,7 @@ export function renderThreeWayMatchCard(invoice) {
 
   return `
     <div class="match-card">
-      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style="border-color: var(--slate-200);">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style="border-color: var(--border-default);">
         <div>
           <p class="text-xs font-semibold text-slate-900">3-Way Match Verification</p>
           <p class="text-xs text-slate-500">

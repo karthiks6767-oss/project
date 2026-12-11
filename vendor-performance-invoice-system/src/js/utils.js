@@ -8,31 +8,51 @@ export function escapeHtml(value) {
 }
 
 export function formatCurrency(amount) {
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat('en-IN', {
     style: 'currency',
-    currency: 'USD',
+    currency: 'INR',
     maximumFractionDigits: 0,
   }).format(Number(amount || 0));
 }
 
 export function formatCurrencyExact(amount) {
-  return new Intl.NumberFormat('en-US', {
+  const num = Number(amount || 0);
+  const hasDecimals = Math.abs(num % 1) > 0.001;
+  return new Intl.NumberFormat('en-IN', {
     style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: 2,
+    currency: 'INR',
+    minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
-  }).format(Number(amount || 0));
+  }).format(num);
 }
 
 export function formatDate(dateStr) {
-  if (!dateStr) return '—';
-  const parsed = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return String(dateStr);
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(parsed);
+  if (!dateStr || dateStr === '—') return '—';
+  const str = String(dateStr).trim();
+  // Convert YYYY-MM-DD to DD-MM-YYYY
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (isoMatch) {
+    return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+  }
+  // Preserve DD-MM-YYYY if already formatted
+  if (/^\d{2}-\d{2}-\d{4}$/.test(str)) {
+    return str;
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return str;
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const yyyy = parsed.getFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+}
+
+export function calculateWeightedScore(delivery, quality, fulfilment, invoiceAccuracy) {
+  const raw =
+    Number(delivery || 0) * 0.4 +
+    Number(quality || 0) * 0.3 +
+    Number(fulfilment || 0) * 0.2 +
+    Number(invoiceAccuracy || 0) * 0.1;
+  return Number(raw.toFixed(1));
 }
 
 export function downloadCsv(filename, headers, rows) {

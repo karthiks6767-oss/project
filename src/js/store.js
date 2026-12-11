@@ -12,12 +12,18 @@ import {
   VENDOR_PERMISSIONS,
 } from './data.js';
 
-const STORAGE_KEY = 'vpims_enterprise_store_v2';
-const LEGACY_STORAGE_KEY = 'vpims_enterprise_store_v1';
-const VENDOR_SEED_FLAG_KEY = 'vpims_synthetic_vendors_seeded_v1';
+import { calculateWeightedScore } from './utils.js';
+
+const STORAGE_KEY = 'vpims_enterprise_store_v3';
+const LEGACY_STORAGE_KEYS = [
+  'vpims_enterprise_store_v2',
+  'vpims_enterprise_store_v1',
+  'vpims_synthetic_vendors_seeded_v1',
+  'vpims_vendor_profiles_v1',
+];
 const AUTH_STORAGE_KEY = 'vpims_auth_session_v1';
-const VENDOR_PROFILES_STORAGE_KEY = 'vpims_vendor_profiles_v1';
-const VENDOR_ACCOUNTS_STORAGE_KEY = 'vpims_registered_vendor_accounts_v1';
+const VENDOR_PROFILES_STORAGE_KEY = 'vpims_vendor_profiles_v2';
+const VENDOR_ACCOUNTS_STORAGE_KEY = 'vpims_registered_vendor_accounts_v2';
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 
 function clone(value) {
@@ -75,12 +81,12 @@ export function saveSnapshot(snapshot) {
 
 export function loadSnapshot() {
   try {
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
     const raw = localStorage.getItem(STORAGE_KEY);
-    const alreadySeeded = localStorage.getItem(VENDOR_SEED_FLAG_KEY) === '1';
 
     if (!raw) {
-      localStorage.setItem(VENDOR_SEED_FLAG_KEY, '1');
       const initial = getInitialSnapshot();
       saveSnapshot(initial);
       return initial;
@@ -88,27 +94,13 @@ export function loadSnapshot() {
 
     const parsed = JSON.parse(raw);
     if (!parsed.vendors || !parsed.purchaseOrders) {
-      localStorage.setItem(VENDOR_SEED_FLAG_KEY, '1');
       const initial = getInitialSnapshot();
       saveSnapshot(initial);
       return initial;
     }
 
-    let vendors = parsed.vendors ?? [];
-    if (!alreadySeeded) {
-      const existingEmails = new Set(vendors.map((v) => v.email.toLowerCase()));
-      const existingIds = new Set(vendors.map((v) => v.id));
-      const additions = clone(INITIAL_VENDORS).filter(
-        (seed) =>
-          !existingIds.has(seed.id) &&
-          !existingEmails.has(seed.email.toLowerCase())
-      );
-      vendors = [...vendors, ...additions];
-      localStorage.setItem(VENDOR_SEED_FLAG_KEY, '1');
-    }
-
     const hydrated = {
-      vendors,
+      vendors: parsed.vendors ?? [],
       purchaseOrders: parsed.purchaseOrders ?? [],
       deliveries: parsed.deliveries ?? [],
       grns: parsed.grns ?? [],
@@ -129,7 +121,10 @@ function loadStoredUser() {
       localStorage.getItem(AUTH_STORAGE_KEY) || sessionStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!isSessionValid(parsed)) {
+    const hasLegacyVendorId =
+      parsed?.role === 'vendor' &&
+      (!parsed.vendorId || String(parsed.vendorId).startsWith('VND-'));
+    if (!isSessionValid(parsed) || hasLegacyVendorId) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       sessionStorage.removeItem(AUTH_STORAGE_KEY);
       return null;
@@ -281,10 +276,11 @@ export const store = {
   registerVendorAccount(input) {
     const latestSnapshot = loadSnapshot();
     const existingMax = latestSnapshot.vendors.reduce((max, v) => {
-      const parsed = Number.parseInt(v.id.replace('VND-', ''), 10);
+      const parsed = Number.parseInt(String(v.id).replace(/^V/i, ''), 10);
       return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
-    }, 100);
-    const nextVendorId = `VND-${existingMax + 1}`;
+    }, 8);
+    const nextNum = existingMax + 1;
+    const nextVendorId = `V${String(nextNum).padStart(3, '0')}`;
 
     const normalizedEmail = input.email.trim().toLowerCase();
     const existingAll = [...AUTHORIZED_ACCOUNTS, ...loadRegisteredVendorAccounts()];
@@ -304,7 +300,7 @@ export const store = {
     const newAccount = {
       password: input.password,
       user: {
-        id: `USR-VENDOR-${nextVendorId.replace('VND-', '')}`,
+        id: `USR-VENDOR-${nextVendorId}`,
         name: input.contactName.trim(),
         email: normalizedEmail,
         role: 'vendor',
@@ -327,17 +323,21 @@ export const store = {
     const newVendor = {
       id: nextVendorId,
       name: input.companyName.trim(),
+      shortName: input.companyName.trim(),
       category: input.category,
       contactName: input.contactName.trim(),
+      location: (input.location || 'Bengaluru').trim(),
       email: normalizedEmail,
       phone: input.phone.trim(),
       address: input.address.trim(),
-      taxId: input.taxId.trim() || 'Pending EIN',
+      taxId: input.taxId.trim() || 'Pending GSTIN',
       paymentTerms: input.paymentTerms,
       bankAccountMasked: '•••• 0000 (Pending Setup)',
       status: 'Under Review',
+      rating: 0,
       onTimeRate: 0,
       qualityScore: 0,
+      fulfilmentRate: 0,
       invoiceAccuracy: 0,
       overallScore: 0,
       totalSpend: 0,
@@ -362,7 +362,31 @@ export const store = {
   },
 
   switchDemoRole(role) {
-    const base = role === 'buyer' ? AUTHORIZED_ACCOUNTS[0].user : AUTHORIZED_ACCOUNTS[2].user;
+    let base = AUTHORIZED_ACCOUNTS[0].user;
+    if (role === 'vendor') {
+      const preferredVendor =
+        this.snapshot.vendors.find((v) => v.id === 'V001') || this.snapshot.vendors[0];
+      const matchedAccount = preferredVendor
+        ? AUTHORIZED_ACCOUNTS.find((a) => a.user.vendorId === preferredVendor.id)
+        : null;
+      if (matchedAccount) {
+        base = matchedAccount.user;
+      } else if (preferredVendor) {
+        base = {
+          id: `USR-VENDOR-${preferredVendor.id}`,
+          name: preferredVendor.contactName || 'Vendor Representative',
+          email: preferredVendor.email || 'vendor@partner.in',
+          role: 'vendor',
+          title: 'Vendor Account Representative',
+          organization: preferredVendor.name,
+          avatar: MEDIA_ASSETS.vendorAvatar,
+          vendorId: preferredVendor.id,
+          permissions: VENDOR_PERMISSIONS,
+        };
+      } else {
+        base = AUTHORIZED_ACCOUNTS[2].user;
+      }
+    }
     const nextUser = createSessionUser(base);
     this.user = nextUser;
     saveStoredUser(nextUser, true);
@@ -417,17 +441,21 @@ export const store = {
           {
             id,
             name: updates.name || 'Vendor Partner',
-            category: updates.category || 'Logistics & Freight',
+            shortName: updates.name || 'Vendor Partner',
+            category: updates.category || 'Industrial & Logistics',
             contactName: updates.contactName || '',
+            location: updates.location || 'Bengaluru',
             email: updates.email || '',
             phone: updates.phone || '',
             address: updates.address || '',
-            taxId: updates.taxId || 'Pending EIN',
+            taxId: updates.taxId || 'Pending GSTIN',
             paymentTerms: updates.paymentTerms || 'Net 30',
             bankAccountMasked: updates.bankAccountMasked || '•••• 0000 (Pending Setup)',
             status: updates.status || (this.user?.role === 'vendor' ? 'Under Review' : 'Active'),
+            rating: updates.rating ?? 0,
             onTimeRate: updates.onTimeRate ?? 0,
             qualityScore: updates.qualityScore ?? 0,
+            fulfilmentRate: updates.fulfilmentRate ?? 0,
             invoiceAccuracy: updates.invoiceAccuracy ?? 0,
             overallScore: updates.overallScore ?? 0,
             totalSpend: updates.totalSpend ?? 0,
@@ -464,6 +492,11 @@ export const store = {
       vendors: this.snapshot.vendors.filter((v) => v.id !== id),
     };
     saveSnapshot(this.snapshot);
+    const nextProfiles = this.comparisonProfiles.filter((p) => p.vendorId !== id);
+    if (nextProfiles.length !== this.comparisonProfiles.length) {
+      this.comparisonProfiles = nextProfiles;
+      saveComparisonProfiles(this.comparisonProfiles);
+    }
     this.addToast({
       type: 'info',
       title: 'Vendor removed',
@@ -479,7 +512,11 @@ export const store = {
       (sum, item) => sum + Number(item.quantity) * Number(item.unitPrice),
       0
     );
-    const nextId = `PO-2026-${409 + this.snapshot.purchaseOrders.length}`;
+    const maxPoNum = this.snapshot.purchaseOrders.reduce((max, p) => {
+      const n = Number.parseInt(String(p.id).replace(/\D/g, ''), 10);
+      return Number.isFinite(n) ? Math.max(max, n) : max;
+    }, 1031);
+    const nextId = `PO${maxPoNum + 1}`;
     const newPO = {
       id: nextId,
       vendorId: input.vendorId,
@@ -490,7 +527,7 @@ export const store = {
       totalAmount,
       issueDate: new Date().toISOString().slice(0, 10),
       expectedDeliveryDate: input.expectedDeliveryDate,
-      status: 'Pending Response',
+      status: 'Pending',
       notes: input.notes,
     };
 
@@ -512,20 +549,22 @@ export const store = {
     if (!this.requirePermission('vendor:po:respond')) return;
     const today = new Date().toISOString().slice(0, 10);
     const po = this.snapshot.purchaseOrders.find((p) => p.id === poId);
+    const nextStatus = decision === 'Accepted' ? 'Processing' : decision;
     const updatedPOs = this.snapshot.purchaseOrders.map((p) =>
       p.id === poId
-        ? { ...p, status: decision, vendorResponseNote: note, respondedAt: today }
+        ? { ...p, status: nextStatus, vendorResponseNote: note, respondedAt: today }
         : p
     );
 
     let updatedDeliveries = this.snapshot.deliveries;
     if (decision === 'Accepted' && po && !this.snapshot.deliveries.some((d) => d.poId === poId)) {
+      const delNum = String(poId).replace(/\D/g, '') || `${1028 + this.snapshot.deliveries.length}`;
       const newDelivery = {
-        id: `DEL-${905 + this.snapshot.deliveries.length}`,
+        id: `DEL-${delNum}`,
         poId,
         vendorId: po.vendorId,
         vendorName: po.vendorName,
-        carrier: 'Apex Dedicated Fleet',
+        carrier: 'BlueDart Surface Freight',
         trackingNumber: `TRK-${Math.floor(10000000 + Math.random() * 89999999)}`,
         dispatchDate: today,
         estimatedArrival: po.expectedDeliveryDate,
@@ -585,10 +624,11 @@ export const store = {
           : d
       );
     } else {
+      const delNum = String(poId).replace(/\D/g, '') || `${1028 + this.snapshot.deliveries.length}`;
       const newDelivery = {
-        id: `DEL-${905 + this.snapshot.deliveries.length}`,
+        id: `DEL-${delNum}`,
         poId,
-        vendorId: po?.vendorId || 'VND-101',
+        vendorId: po?.vendorId || 'V001',
         vendorName: po?.vendorName || 'Vendor',
         carrier,
         trackingNumber,
@@ -605,6 +645,7 @@ export const store = {
     const updatedPOs = this.snapshot.purchaseOrders.map((p) => {
       if (p.id !== poId) return p;
       if (status === 'Delivered') return { ...p, status: 'Delivered' };
+      if (status === 'Delayed') return { ...p, status: 'Delayed' };
       if (status === 'In Transit' || status === 'Picked Up' || status === 'Out for Delivery') {
         return { ...p, status: 'In Transit' };
       }
@@ -633,20 +674,26 @@ export const store = {
     if (!po) return;
 
     const orderedQty = po.items.reduce((sum, i) => sum + Number(i.quantity), 0);
+    const receivedQty = Math.max(0, Number(input.receivedQty || 0));
+    const acceptedQty = Math.min(receivedQty, Math.max(0, Number(input.acceptedQty || 0)));
     const unitAverage = orderedQty > 0 ? po.totalAmount / orderedQty : po.totalAmount;
-    const acceptedValue = Math.round(input.acceptedQty * unitAverage);
-    const rejectedQty = Math.max(0, input.receivedQty - input.acceptedQty);
+    const acceptedValue = Math.round(acceptedQty * unitAverage);
+    const rejectedQty = Math.max(0, receivedQty - acceptedQty);
 
+    const maxGrnNum = this.snapshot.grns.reduce((max, g) => {
+      const n = Number.parseInt(String(g.id).replace(/\D/g, ''), 10);
+      return Number.isFinite(n) ? Math.max(max, n) : max;
+    }, 1028);
     const newGRN = {
-      id: `GRN-${306 + this.snapshot.grns.length}`,
+      id: `GRN-${maxGrnNum + 1}`,
       poId: po.id,
       vendorId: po.vendorId,
       vendorName: po.vendorName,
       receivedDate: today,
       inspectorName: input.inspectorName,
       orderedQty,
-      receivedQty: input.receivedQty,
-      acceptedQty: input.acceptedQty,
+      receivedQty,
+      acceptedQty,
       rejectedQty,
       acceptedValue,
       inspectionStatus: input.inspectionStatus,
@@ -657,10 +704,25 @@ export const store = {
       p.id === po.id ? { ...p, status: 'Delivered' } : p
     );
 
+    const updatedDeliveries =
+      input.inspectionStatus === 'Failed'
+        ? this.snapshot.deliveries
+        : this.snapshot.deliveries.map((d) =>
+            d.poId === po.id
+              ? {
+                  ...d,
+                  status: 'Delivered',
+                  deliveredDate: d.deliveredDate || today,
+                  delayReason: undefined,
+                }
+              : d
+          );
+
     const updatedInvoices = this.snapshot.invoices.map((inv) => {
       if (inv.poId !== po.id) return inv;
       const matchStatus =
-        inv.billedAmount === acceptedValue && inv.poAmount === acceptedValue
+        Math.abs(inv.billedAmount - acceptedValue) < 1 &&
+        Math.abs(inv.poAmount - acceptedValue) < 1
           ? 'Matched'
           : 'Variance Detected';
       return {
@@ -675,6 +737,7 @@ export const store = {
       ...this.snapshot,
       grns: [newGRN, ...this.snapshot.grns],
       purchaseOrders: updatedPOs,
+      deliveries: updatedDeliveries,
       invoices: updatedInvoices,
     };
     saveSnapshot(this.snapshot);
@@ -704,9 +767,14 @@ export const store = {
           : 'Variance Detected';
     }
 
+    const maxInvNum = this.snapshot.invoices.reduce((max, inv) => {
+      const n = Number.parseInt(String(inv.id).replace(/\D/g, ''), 10);
+      return Number.isFinite(n) ? Math.max(max, n) : max;
+    }, 507);
+    const nextInvId = `INV${maxInvNum + 1}`;
     const newInvoice = {
-      id: `INV-${5013 + this.snapshot.invoices.length}`,
-      invoiceNumber: input.invoiceNumber,
+      id: nextInvId,
+      invoiceNumber: input.invoiceNumber || nextInvId,
       poId: po.id,
       grnId: grn?.id,
       vendorId: po.vendorId,
@@ -730,7 +798,7 @@ export const store = {
 
     this.addToast({
       type: 'success',
-      title: `Invoice ${input.invoiceNumber} submitted`,
+      title: `Invoice ${newInvoice.invoiceNumber} submitted`,
       description: 'Sent to Buyer Accounts Payable for 3-way match verification.',
     });
     this.notify();
@@ -752,24 +820,41 @@ export const store = {
     );
 
     let updatedPayments = this.snapshot.payments;
-    if (
-      decision === 'Approved' &&
-      !this.snapshot.payments.some((p) => p.invoiceId === invoiceId)
-    ) {
-      const newPayment = {
-        id: `PAY-${705 + this.snapshot.payments.length}`,
-        invoiceId: target.id,
-        invoiceNumber: target.invoiceNumber,
-        poId: target.poId,
-        vendorId: target.vendorId,
-        vendorName: target.vendorName,
-        amount: target.billedAmount,
-        dueDate: target.dueDate,
-        method: 'ACH Transfer',
-        referenceCode: `ACH-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        status: 'Scheduled',
-      };
-      updatedPayments = [newPayment, ...this.snapshot.payments];
+    if (decision === 'Approved') {
+      const existingPay = this.snapshot.payments.find((p) => p.invoiceId === invoiceId);
+      if (existingPay) {
+        updatedPayments = this.snapshot.payments.map((p) =>
+          p.invoiceId === invoiceId && p.status !== 'Paid'
+            ? { ...p, amount: target.billedAmount, status: 'Pending' }
+            : p
+        );
+      } else {
+        const maxPayNum = this.snapshot.payments.reduce((max, p) => {
+          const n = Number.parseInt(String(p.id).replace(/\D/g, ''), 10);
+          return Number.isFinite(n) ? Math.max(max, n) : max;
+        }, 207);
+        const newPayment = {
+          id: `PAY${maxPayNum + 1}`,
+          invoiceId: target.id,
+          invoiceNumber: target.invoiceNumber,
+          poId: target.poId,
+          vendorId: target.vendorId,
+          vendorName: target.vendorName,
+          amount: target.billedAmount,
+          dueDate: target.dueDate,
+          paidDate: null,
+          method: 'NEFT / RTGS',
+          referenceCode: `UTR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+          status: 'Pending',
+        };
+        updatedPayments = [newPayment, ...this.snapshot.payments];
+      }
+    } else if (decision === 'Rejected') {
+      updatedPayments = this.snapshot.payments.map((p) =>
+        p.invoiceId === invoiceId && p.status !== 'Paid'
+          ? { ...p, status: 'Rejected' }
+          : p
+      );
     }
 
     this.snapshot = {
@@ -796,8 +881,13 @@ export const store = {
     const target = this.snapshot.payments.find((p) => p.id === paymentId);
     if (!target) return;
 
+    const linkedInvoice = this.snapshot.invoices.find((inv) => inv.id === target.invoiceId);
+    const settledAmount = target.amount > 0 ? target.amount : linkedInvoice?.billedAmount || 0;
+
     const updatedPayments = this.snapshot.payments.map((p) =>
-      p.id === paymentId ? { ...p, status: 'Paid', paidDate: today, method, referenceCode } : p
+      p.id === paymentId
+        ? { ...p, amount: settledAmount, status: 'Paid', paidDate: today, method, referenceCode }
+        : p
     );
     const updatedInvoices = this.snapshot.invoices.map((inv) =>
       inv.id === target.invoiceId ? { ...inv, status: 'Paid' } : inv
@@ -809,7 +899,7 @@ export const store = {
     const updatedVendors = wasPaid
       ? this.snapshot.vendors
       : this.snapshot.vendors.map((v) =>
-          v.id === target.vendorId ? { ...v, totalSpend: v.totalSpend + target.amount } : v
+          v.id === target.vendorId ? { ...v, totalSpend: (v.totalSpend || 0) + settledAmount } : v
         );
 
     this.snapshot = {
@@ -877,20 +967,20 @@ export const store = {
     const avgQualityPct = Math.round(
       (vendorRatings.reduce((sum, r) => sum + r.qualityRating, 0) / vendorRatings.length) * 20
     );
-    const avgOverallPct = Math.round(
-      (vendorRatings.reduce((sum, r) => sum + r.overallRating, 0) / vendorRatings.length) * 20
-    );
 
-    const updatedVendors = this.snapshot.vendors.map((v) =>
-      v.id === po.vendorId
-        ? {
-            ...v,
-            onTimeRate: avgDeliveryPct,
-            qualityScore: avgQualityPct,
-            overallScore: avgOverallPct,
-          }
-        : v
-    );
+    const updatedVendors = this.snapshot.vendors.map((v) => {
+      if (v.id !== po.vendorId) return v;
+      const fulfilment = v.fulfilmentRate ?? 90;
+      const invoiceAcc = v.invoiceAccuracy ?? 90;
+      const weighted = calculateWeightedScore(avgDeliveryPct, avgQualityPct, fulfilment, invoiceAcc);
+      return {
+        ...v,
+        onTimeRate: avgDeliveryPct,
+        qualityScore: avgQualityPct,
+        overallScore: weighted,
+        rating: Math.round(weighted),
+      };
+    });
 
     this.snapshot = {
       ...this.snapshot,

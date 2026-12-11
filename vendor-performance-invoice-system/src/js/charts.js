@@ -1,4 +1,5 @@
 import Chart from 'chart.js/auto';
+import { isDarkTheme } from './theme.js';
 
 let chartSequence = 0;
 const pendingCharts = new Map();
@@ -7,6 +8,21 @@ const mountedCharts = new Map();
 function nextChartId() {
   chartSequence += 1;
   return `vpims-chart-${chartSequence}`;
+}
+
+function getChartThemeTokens() {
+  const dark = isDarkTheme();
+  return {
+    dark,
+    legendColor: dark ? '#CBD5E1' : '#475569',
+    tickColor: dark ? '#94A3B8' : '#64748B',
+    gridColor: dark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(148, 163, 184, 0.24)',
+    tooltipBg: dark ? '#1E293B' : '#0F172A',
+    tooltipBorder: dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(255, 255, 255, 0.08)',
+    tooltipTitle: '#F8FAFC',
+    tooltipBody: '#E2E8F0',
+    surfaceBorder: dark ? '#111827' : '#FFFFFF',
+  };
 }
 
 export function renderBarChartSvg({
@@ -22,13 +38,14 @@ export function renderBarChartSvg({
   const chartId = nextChartId();
   const labels = data.map((row) => String(row[labelKey] ?? ''));
   const suggestedMax = domainMax === 'auto' ? undefined : Number(domainMax);
+  const t = getChartThemeTokens();
 
   const datasets = series.map((s) => ({
     label: s.name,
     data: data.map((row) => Number(row[s.key] || 0)),
-    backgroundColor: s.color,
-    borderRadius: 4,
-    maxBarThickness: 28,
+    backgroundColor: t.dark && s.darkColor ? s.darkColor : s.color,
+    borderRadius: 5,
+    maxBarThickness: 26,
     barPercentage: 0.72,
     categoryPercentage: 0.78,
   }));
@@ -47,7 +64,7 @@ export function renderBarChartSvg({
           position: 'bottom',
           align: 'start',
           labels: {
-            color: '#475569',
+            color: t.legendColor,
             boxWidth: 10,
             boxHeight: 10,
             usePointStyle: true,
@@ -57,9 +74,11 @@ export function renderBarChartSvg({
           },
         },
         tooltip: {
-          backgroundColor: '#0F172A',
-          titleColor: '#F8FAFC',
-          bodyColor: '#E2E8F0',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          borderWidth: 1,
+          titleColor: t.tooltipTitle,
+          bodyColor: t.tooltipBody,
           padding: 10,
           cornerRadius: 8,
           callbacks: {
@@ -72,7 +91,7 @@ export function renderBarChartSvg({
           grid: { display: false },
           border: { display: false },
           ticks: {
-            color: '#64748B',
+            color: t.tickColor,
             font: { family: '"Public Sans", sans-serif', size: 11 },
           },
         },
@@ -80,9 +99,9 @@ export function renderBarChartSvg({
           beginAtZero: true,
           ...(suggestedMax !== undefined ? { max: suggestedMax } : {}),
           border: { display: false, dash: [3, 3] },
-          grid: { color: '#E2E8F0', tickLength: 0 },
+          grid: { color: t.gridColor, tickLength: 0 },
           ticks: {
-            color: '#64748B',
+            color: t.tickColor,
             font: { family: '"JetBrains Mono", monospace', size: 11 },
             callback: (val) => valueFormatter(Number(val)),
           },
@@ -105,20 +124,25 @@ export function renderLineChartSvg({
 
   const chartId = nextChartId();
   const labels = data.map((row) => String(row[labelKey] ?? ''));
-  const datasets = series.map((s) => ({
-    label: s.name,
-    data: data.map((row) => Number(row[s.key] || 0)),
-    borderColor: s.color,
-    backgroundColor: s.color,
-    borderWidth: 2.5,
-    pointRadius: 4.5,
-    pointHoverRadius: 6,
-    pointBackgroundColor: s.color,
-    pointBorderColor: '#FFFFFF',
-    pointBorderWidth: 1.5,
-    tension: 0.25,
-    fill: false,
-  }));
+  const t = getChartThemeTokens();
+
+  const datasets = series.map((s) => {
+    const color = t.dark && s.darkColor ? s.darkColor : s.color;
+    return {
+      label: s.name,
+      data: data.map((row) => Number(row[s.key] || 0)),
+      borderColor: color,
+      backgroundColor: color,
+      borderWidth: 2.5,
+      pointRadius: 4.5,
+      pointHoverRadius: 6,
+      pointBackgroundColor: color,
+      pointBorderColor: t.surfaceBorder,
+      pointBorderWidth: 1.5,
+      tension: 0.25,
+      fill: false,
+    };
+  });
 
   pendingCharts.set(chartId, {
     type: 'line',
@@ -134,7 +158,7 @@ export function renderLineChartSvg({
           position: 'bottom',
           align: 'start',
           labels: {
-            color: '#475569',
+            color: t.legendColor,
             boxWidth: 14,
             boxHeight: 3,
             padding: 14,
@@ -142,9 +166,11 @@ export function renderLineChartSvg({
           },
         },
         tooltip: {
-          backgroundColor: '#0F172A',
-          titleColor: '#F8FAFC',
-          bodyColor: '#E2E8F0',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          borderWidth: 1,
+          titleColor: t.tooltipTitle,
+          bodyColor: t.tooltipBody,
           padding: 10,
           cornerRadius: 8,
           callbacks: {
@@ -157,7 +183,7 @@ export function renderLineChartSvg({
           grid: { display: false },
           border: { display: false },
           ticks: {
-            color: '#64748B',
+            color: t.tickColor,
             font: { family: '"Public Sans", sans-serif', size: 11 },
           },
         },
@@ -165,10 +191,10 @@ export function renderLineChartSvg({
           min: domainMin,
           max: domainMax,
           border: { display: false, dash: [3, 3] },
-          grid: { color: '#E2E8F0', tickLength: 0 },
+          grid: { color: t.gridColor, tickLength: 0 },
           ticks: {
             stepSize: 25,
-            color: '#64748B',
+            color: t.tickColor,
             font: { family: '"JetBrains Mono", monospace', size: 11 },
           },
         },
@@ -185,6 +211,7 @@ export function renderDonutChartSvg({ data, colors, valueFormatter = (v) => `${v
   const chartId = nextChartId();
   const total = data.reduce((sum, item) => sum + Number(item.value || 0), 0);
   const values = total <= 0 ? data.map(() => 1) : data.map((d) => Number(d.value || 0));
+  const t = getChartThemeTokens();
 
   pendingCharts.set(chartId, {
     type: 'doughnut',
@@ -194,7 +221,7 @@ export function renderDonutChartSvg({ data, colors, valueFormatter = (v) => `${v
         {
           data: values,
           backgroundColor: data.map((_, idx) => colors[idx % colors.length]),
-          borderColor: '#FFFFFF',
+          borderColor: t.surfaceBorder,
           borderWidth: 2,
           hoverOffset: 4,
         },
@@ -203,14 +230,16 @@ export function renderDonutChartSvg({ data, colors, valueFormatter = (v) => `${v
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      cutout: '62%',
+      cutout: '64%',
       animation: { duration: 220 },
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#0F172A',
-          titleColor: '#F8FAFC',
-          bodyColor: '#E2E8F0',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          borderWidth: 1,
+          titleColor: t.tooltipTitle,
+          bodyColor: t.tooltipBody,
           padding: 10,
           cornerRadius: 8,
           callbacks: {

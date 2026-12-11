@@ -2009,12 +2009,12 @@ Dedicated account lead</textarea>
               Verify how each vendor performed for prior external clients before onboarding or placing a PO.
             </p>
           </div>
-          <div class="flex flex-col sm-flex-row-start gap-2">
+          <div class="flex flex-col sm-flex-row-start gap-2 min-w-0">
             <div class="search-wrap sm-w-56">
               <span class="input-icon-left">${icon('search', 'icon-sm')}</span>
               <input id="vc-search-input" type="text" value="${escapeHtml(cs.searchQuery)}" placeholder="Search vendor or client company..." class="search-input text-xs" style="padding-top:0.375rem;padding-bottom:0.375rem;" />
             </div>
-            <select id="vc-cat-select" class="select text-xs bg-slate-50 font-medium" style="width:auto;padding:0.375rem 0.75rem;">
+            <select id="vc-cat-select" class="select text-xs bg-slate-50 font-medium" style="width:auto;max-width:100%;padding:0.375rem 0.75rem;">
               ${categories
                 .map((cat) => `<option value="${escapeHtml(cat)}" ${cs.categoryFilter === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`)
                 .join('')}
@@ -2049,9 +2049,9 @@ Dedicated account lead</textarea>
 
         <div class="p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-slate-50 p-4">
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-3 min-w-0">
               <div class="stat-icon accent-blue">${icon('shield-check', 'icon-lg')}</div>
-              <div>
+              <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <p class="font-display text-sm font-bold text-slate-900">${escapeHtml(dossierVendor.vendorName)}</p>
                   ${renderStatusBadge(dossierVendor.relationshipStage)}
@@ -2064,7 +2064,7 @@ Dedicated account lead</textarea>
               </div>
             </div>
 
-            <div class="flex items-center gap-6 text-right">
+            <div class="flex flex-wrap items-center gap-6 text-right">
               <div>
                 <p class="text-xs text-slate-500">Prior On-Time</p>
                 <p class="font-mono text-sm font-bold text-slate-900 tabular-nums">${dossierVendor.onTimeRate}%</p>

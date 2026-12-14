@@ -481,6 +481,10 @@ export function renderLoginPage(routeState, navigate) {
             <label class="field-label">Dispatch Address</label>
             <input name="address" type="text" required class="input" />
           </div>
+          <div>
+            <label class="field-label">Usual Products Delivered (comma-separated, optional)</label>
+            <input name="usualProducts" type="text" placeholder="e.g., CNC Machined Shafts, Industrial Bearings, Steel Fasteners" class="input" />
+          </div>
           <div class="modal-footer">
             <button type="button" id="reg-cancel-btn" class="btn btn-md btn-outline">Cancel</button>
             <button type="submit" class="btn btn-md btn-gradient">Register &amp; Enter Vendor Portal</button>
@@ -503,6 +507,7 @@ export function renderLoginPage(routeState, navigate) {
             paymentTerms: String(fd.get('paymentTerms') || 'Net 30'),
             password: String(fd.get('password') || ''),
             address: String(fd.get('address') || ''),
+            usualProducts: String(fd.get('usualProducts') || ''),
           };
           const errBox = slot.querySelector('#reg-error-box');
           if (payload.password.trim().length < 6) {

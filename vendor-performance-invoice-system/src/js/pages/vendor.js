@@ -8,7 +8,7 @@ import {
   renderStatusBadge,
   renderThreeWayMatchCard,
 } from '../components.js';
-import { VENDOR_PORTAL_MONTHLY_SERIES } from '../data.js';
+import { CATEGORY_DEFAULT_PRODUCTS, VENDOR_PORTAL_MONTHLY_SERIES } from '../data.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import {
@@ -329,6 +329,19 @@ export function renderVendorProfilePage({ rerender }) {
             <dd class="text-slate-900 tabular-nums">${vendor?.joinedDate ? formatDate(vendor.joinedDate) : 'Pending registration'}</dd>
           </div>
         </dl>
+
+        <div class="border-t pt-4">
+          <p class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Products Usually Delivered</p>
+          <div class="product-chip-list">
+            ${(
+              vendor?.usualProducts && vendor.usualProducts.length > 0
+                ? vendor.usualProducts
+                : CATEGORY_DEFAULT_PRODUCTS[vendor?.category || 'Industrial & Logistics'] || ['General Procurement Supplies']
+            )
+              .map((prod) => `<span class="product-chip">${escapeHtml(prod)}</span>`)
+              .join('')}
+          </div>
+        </div>
       </div>
 
       <form id="vendor-profile-form" class="card card-p6 lg-col-span-7 space-y-4">
@@ -395,6 +408,10 @@ export function renderVendorProfilePage({ rerender }) {
             <label class="field-label">Dispatch Address</label>
             <input name="address" type="text" required value="${escapeHtml(vendor?.address || '')}" placeholder="Street, Industrial Area, City, PIN" class="input" />
           </div>
+          <div class="sm-col-span-2">
+            <label class="field-label">Usual Products Delivered (comma-separated)</label>
+            <input name="usualProducts" type="text" value="${escapeHtml((vendor?.usualProducts || CATEGORY_DEFAULT_PRODUCTS[vendor?.category || 'Industrial & Logistics'] || []).join(', '))}" placeholder="e.g., CNC Machined Shafts, Industrial Bearings, Hydraulic Valves" class="input" />
+          </div>
         </div>
 
         <div class="flex justify-end pt-4 border-t">
@@ -425,6 +442,7 @@ export function renderVendorProfilePage({ rerender }) {
           bankAccountMasked:
             String(fd.get('bankAccountMasked') || '').trim() || '•••• 0000 (Pending Setup)',
           address: String(fd.get('address') || '').trim(),
+          usualProducts: String(fd.get('usualProducts') || '').trim(),
         });
         rerender();
       });
@@ -1490,26 +1508,53 @@ export function renderVendorComparisonPage({ rerender }) {
   const { vendors } = store.snapshot;
   const { comparisonProfiles } = store;
 
-  const normalizeProfile = (p) => ({
-    ...p,
-    relationshipStage: p.relationshipStage || p.relationshipStatus || 'Approved Partner',
-    priceCompetitivenessScore: p.priceCompetitivenessScore ?? p.priceScore ?? 85,
-    avgPriceVsMarket: p.avgPriceVsMarket || p.priceBenchmarkLabel || 'Standard Market Pricing',
-    volumeDiscountTier: p.volumeDiscountTier || 'Standard Partner Tier',
-    qualityScore: p.qualityScore ?? 0,
-    onTimeRate: p.onTimeRate ?? p.onTimeDeliveryScore ?? 0,
-    invoiceAccuracy: p.invoiceAccuracy ?? p.complianceScore ?? 0,
-    overallScore: p.overallScore ?? Number((((p.onTimeDeliveryScore || 0) * 0.4) + ((p.qualityScore || 0) * 0.3) + ((p.complianceScore || 0) * 0.3)).toFixed(1)),
-    defectRatePercent: p.defectRatePercent ?? p.defectRatePct ?? 0.5,
-    avgLeadTimeDays: p.avgLeadTimeDays ?? p.leadTimeDays ?? 5,
-    warrantyCoverage: p.warrantyCoverage || `${p.warrantyMonths || 12}-Month SLA Warranty`,
-    yearsInOperation: p.yearsInOperation ?? p.yearsInBusiness ?? 5,
-    riskTier: p.riskTier || p.riskLevel || 'Low Risk',
-    certifications: p.certifications || ['ISO 9001:2015'],
-    keyBenefits: p.keyBenefits || [],
-    tradeOffs: p.tradeOffs || [],
-    priorDeliveries: p.priorDeliveries || [],
-  });
+  const vendorById = new Map(vendors.map((v) => [v.id, v]));
+
+  const normalizeProfile = (p) => {
+    const linkedVendor = vendorById.get(p.vendorId);
+    const category = p.category || linkedVendor?.category || 'Industrial & Logistics';
+    const usualProducts =
+      Array.isArray(p.usualProducts) && p.usualProducts.length > 0
+        ? p.usualProducts
+        : Array.isArray(linkedVendor?.usualProducts) && linkedVendor.usualProducts.length > 0
+          ? linkedVendor.usualProducts
+          : CATEGORY_DEFAULT_PRODUCTS[category] || ['General Procurement Supplies'];
+    const previousPerformance =
+      Array.isArray(p.previousPerformance) && p.previousPerformance.length > 0
+        ? p.previousPerformance
+        : linkedVendor?.previousPerformance || [];
+
+    return {
+      ...p,
+      relationshipStage: p.relationshipStage || p.relationshipStatus || 'Approved Partner',
+      priceCompetitivenessScore: p.priceCompetitivenessScore ?? p.priceScore ?? 85,
+      avgPriceVsMarket: p.avgPriceVsMarket || p.priceBenchmarkLabel || 'Standard Market Pricing',
+      volumeDiscountTier: p.volumeDiscountTier || 'Standard Partner Tier',
+      qualityScore: p.qualityScore ?? 0,
+      onTimeRate: p.onTimeRate ?? p.onTimeDeliveryScore ?? 0,
+      invoiceAccuracy: p.invoiceAccuracy ?? p.complianceScore ?? 0,
+      overallScore:
+        p.overallScore ??
+        Number(
+          (
+            (p.onTimeDeliveryScore || 0) * 0.4 +
+            (p.qualityScore || 0) * 0.3 +
+            (p.complianceScore || 0) * 0.3
+          ).toFixed(1)
+        ),
+      defectRatePercent: p.defectRatePercent ?? p.defectRatePct ?? 0.5,
+      avgLeadTimeDays: p.avgLeadTimeDays ?? p.leadTimeDays ?? 5,
+      warrantyCoverage: p.warrantyCoverage || `${p.warrantyMonths || 12}-Month SLA Warranty`,
+      yearsInOperation: p.yearsInOperation ?? p.yearsInBusiness ?? 5,
+      riskTier: p.riskTier || p.riskLevel || 'Low Risk',
+      certifications: p.certifications || ['ISO 9001:2015'],
+      keyBenefits: p.keyBenefits || [],
+      tradeOffs: p.tradeOffs || [],
+      priorDeliveries: p.priorDeliveries || [],
+      usualProducts,
+      previousPerformance,
+    };
+  };
 
   const map = new Map();
   for (const raw of comparisonProfiles) {
@@ -1524,7 +1569,12 @@ export function renderVendorComparisonPage({ rerender }) {
           vendorId: v.id,
           vendorName: v.name,
           category: v.category,
-          relationshipStage: v.status === 'Active' ? 'Approved Partner' : v.status === 'Inactive' ? 'Pre-Evaluation Candidate' : 'Under Review',
+          relationshipStage:
+            v.status === 'Active'
+              ? 'Approved Partner'
+              : v.status === 'Inactive'
+                ? 'Pre-Evaluation Candidate'
+                : 'Under Review',
           priceCompetitivenessScore: Math.max(65, Math.min(98, Math.round(v.invoiceAccuracy || 85))),
           avgPriceVsMarket: 'Contracted Rate',
           volumeDiscountTier: 'Standard Partner Tier',
@@ -1538,13 +1588,31 @@ export function renderVendorComparisonPage({ rerender }) {
           warrantyCoverage: 'Contracted SLA',
           yearsInOperation: 6,
           certifications: ['ISO 9001:2015', 'GST Verified'],
-          riskTier: v.overallScore >= 85 ? 'Low Risk' : v.overallScore >= 75 ? 'Moderate Risk' : 'Elevated Risk',
+          riskTier:
+            v.overallScore >= 85 ? 'Low Risk' : v.overallScore >= 75 ? 'Moderate Risk' : 'Elevated Risk',
           keyBenefits: [
             `Active supplier on ${v.paymentTerms} payment terms (${v.location || 'India'})`,
             `Weighted composite performance: ${Number(v.overallScore || 0).toFixed(1)}%`,
           ],
           tradeOffs: ['Add prior external client delivery logs below to enrich pre-evaluation history'],
-          priorDeliveries: [],
+          usualProducts:
+            v.usualProducts && v.usualProducts.length > 0
+              ? v.usualProducts
+              : CATEGORY_DEFAULT_PRODUCTS[v.category] || ['General Procurement Supplies'],
+          previousPerformance: v.previousPerformance || [],
+          priorDeliveries: (v.deliveryHistory || []).map((dh, idx) => ({
+            id: dh.id || `HIST-${v.id}-${idx + 1}`,
+            clientCompany: dh.clientOrFacility || 'Enterprise Buyer Plant',
+            industry: dh.industry || v.category,
+            contractTitle: `${dh.productsDelivered} (${dh.quantitySummary || 'Standard Lot'})`,
+            deliveryDate: dh.date,
+            contractValue: dh.contractValue || 40000,
+            onTimeDelivered: Number(dh.daysVariance || 0) <= 0,
+            outcome: dh.outcome || 'Verified On-Time',
+            daysVariance: Number(dh.daysVariance || 0),
+            qualityRating: Number(dh.qualityRating || v.qualityScore || 90),
+            clientFeedback: dh.note || 'Delivered as per agreed inspection standards.',
+          })),
         })
       );
     }
@@ -1938,6 +2006,25 @@ Dedicated account lead</textarea>
                   <td><span class="font-mono text-xs mr-2">${escapeHtml(vendorA.paymentTerms)}</span>${renderStatusBadge(vendorA.riskTier)}</td>
                   <td><span class="font-mono text-xs mr-2">${escapeHtml(vendorB.paymentTerms)}</span>${renderStatusBadge(vendorB.riskTier)}</td>
                 </tr>
+                <tr>
+                  <td class="font-medium text-slate-600">Usually Delivers</td>
+                  <td>
+                    <div class="product-chip-list">
+                      ${(vendorA.usualProducts || [])
+                        .slice(0, 3)
+                        .map((prod) => `<span class="product-chip">${escapeHtml(prod)}</span>`)
+                        .join('')}
+                    </div>
+                  </td>
+                  <td>
+                    <div class="product-chip-list">
+                      ${(vendorB.usualProducts || [])
+                        .slice(0, 3)
+                        .map((prod) => `<span class="product-chip">${escapeHtml(prod)}</span>`)
+                        .join('')}
+                    </div>
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -2048,34 +2135,53 @@ Dedicated account lead</textarea>
         </div>
 
         <div class="p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-slate-50 p-4">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="stat-icon accent-blue">${icon('shield-check', 'icon-lg')}</div>
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <p class="font-display text-sm font-bold text-slate-900">${escapeHtml(dossierVendor.vendorName)}</p>
-                  ${renderStatusBadge(dossierVendor.relationshipStage)}
-                  ${renderStatusBadge(dossierVendor.riskTier)}
+          <div class="rounded-xl border bg-slate-50 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="stat-icon accent-blue">${icon('shield-check', 'icon-lg')}</div>
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <p class="font-display text-sm font-bold text-slate-900">${escapeHtml(dossierVendor.vendorName)}</p>
+                    ${renderStatusBadge(dossierVendor.relationshipStage)}
+                    ${renderStatusBadge(dossierVendor.riskTier)}
+                  </div>
+                  <p class="mt-0.5 text-xs text-slate-500">
+                    ${escapeHtml(dossierVendor.category)} · ${dossierVendor.yearsInOperation} years operating ·
+                    ${escapeHtml(dossierVendor.certifications.join(', '))}
+                  </p>
                 </div>
-                <p class="mt-0.5 text-xs text-slate-500">
-                  ${escapeHtml(dossierVendor.category)} · ${dossierVendor.yearsInOperation} years operating ·
-                  ${escapeHtml(dossierVendor.certifications.join(', '))}
-                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-6 text-right">
+                <div>
+                  <p class="text-xs text-slate-500">Prior On-Time</p>
+                  <p class="font-mono text-sm font-bold text-slate-900 tabular-nums">${dossierVendor.onTimeRate}%</p>
+                </div>
+                <div>
+                  <p class="text-xs text-slate-500">Quality Rating</p>
+                  <p class="font-mono text-sm font-bold text-slate-900 tabular-nums">${dossierVendor.qualityScore}/100</p>
+                </div>
+                <div>
+                  <p class="text-xs text-slate-500">Quarterly Trend</p>
+                  <p class="font-mono text-sm font-bold text-emerald-700 tabular-nums">${
+                    dossierVendor.previousPerformance && dossierVendor.previousPerformance.length >= 2
+                      ? `${Number(dossierVendor.previousPerformance[0].overallScore).toFixed(1)}% &rarr; ${Number(dossierVendor.previousPerformance[dossierVendor.previousPerformance.length - 1].overallScore).toFixed(1)}%`
+                      : `${Number(dossierVendor.overallScore || 0).toFixed(1)}%`
+                  }</p>
+                </div>
+                <div>
+                  <p class="text-xs text-slate-500">Pricing</p>
+                  <p class="font-mono text-sm font-bold text-blue-700 tabular-nums">${escapeHtml(dossierVendor.avgPriceVsMarket)}</p>
+                </div>
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-6 text-right">
-              <div>
-                <p class="text-xs text-slate-500">Prior On-Time</p>
-                <p class="font-mono text-sm font-bold text-slate-900 tabular-nums">${dossierVendor.onTimeRate}%</p>
-              </div>
-              <div>
-                <p class="text-xs text-slate-500">Quality Rating</p>
-                <p class="font-mono text-sm font-bold text-slate-900 tabular-nums">${dossierVendor.qualityScore}/100</p>
-              </div>
-              <div>
-                <p class="text-xs text-slate-500">Pricing</p>
-                <p class="font-mono text-sm font-bold text-blue-700 tabular-nums">${escapeHtml(dossierVendor.avgPriceVsMarket)}</p>
+            <div class="border-t pt-3 flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold text-slate-500">Products Usually Delivered:</span>
+              <div class="product-chip-list">
+                ${(dossierVendor.usualProducts || [])
+                  .map((prod) => `<span class="product-chip">${escapeHtml(prod)}</span>`)
+                  .join('')}
               </div>
             </div>
           </div>

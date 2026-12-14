@@ -1,5 +1,6 @@
 import {
   AUTHORIZED_ACCOUNTS,
+  CATEGORY_DEFAULT_PRODUCTS,
   INITIAL_DEAL_RATINGS,
   INITIAL_DELIVERIES,
   INITIAL_GRNS,
@@ -79,6 +80,51 @@ export function saveSnapshot(snapshot) {
   }
 }
 
+const SEEDED_VENDOR_MAP = new Map(INITIAL_VENDORS.map((v) => [v.id, v]));
+const SEEDED_PROFILE_MAP = new Map(VENDOR_BACKGROUND_PROFILES.map((p) => [p.vendorId, p]));
+
+export function parseProductList(raw, category = 'Industrial & Logistics') {
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((item) => String(item).trim()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    const cleaned = raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  return [...(CATEGORY_DEFAULT_PRODUCTS[category] || ['General Procurement Supplies'])];
+}
+
+function hydrateVendorRecord(v) {
+  const seed = SEEDED_VENDOR_MAP.get(v.id);
+  const usualProducts =
+    Array.isArray(v.usualProducts) && v.usualProducts.length > 0
+      ? v.usualProducts
+      : seed?.usualProducts
+        ? clone(seed.usualProducts)
+        : parseProductList([], v.category);
+  const previousPerformance =
+    Array.isArray(v.previousPerformance) && v.previousPerformance.length > 0
+      ? v.previousPerformance
+      : seed?.previousPerformance
+        ? clone(seed.previousPerformance)
+        : [];
+  const deliveryHistory =
+    Array.isArray(v.deliveryHistory) && v.deliveryHistory.length > 0
+      ? v.deliveryHistory
+      : seed?.deliveryHistory
+        ? clone(seed.deliveryHistory)
+        : [];
+  return {
+    ...v,
+    usualProducts,
+    previousPerformance,
+    deliveryHistory,
+  };
+}
+
 export function loadSnapshot() {
   try {
     for (const key of LEGACY_STORAGE_KEYS) {
@@ -100,7 +146,7 @@ export function loadSnapshot() {
     }
 
     const hydrated = {
-      vendors: parsed.vendors ?? [],
+      vendors: (parsed.vendors ?? []).map(hydrateVendorRecord),
       purchaseOrders: parsed.purchaseOrders ?? [],
       deliveries: parsed.deliveries ?? [],
       grns: parsed.grns ?? [],
@@ -150,11 +196,37 @@ function saveStoredUser(user, remember) {
 export function loadSavedComparisonProfiles() {
   try {
     const raw = localStorage.getItem(VENDOR_PROFILES_STORAGE_KEY);
-    if (!raw) return [...VENDOR_BACKGROUND_PROFILES];
+    if (!raw) return clone(VENDOR_BACKGROUND_PROFILES);
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [...VENDOR_BACKGROUND_PROFILES];
+    if (!Array.isArray(parsed)) return clone(VENDOR_BACKGROUND_PROFILES);
+    const hydrated = parsed.map((p) => {
+      const seed = SEEDED_PROFILE_MAP.get(p.vendorId);
+      return {
+        ...p,
+        usualProducts:
+          Array.isArray(p.usualProducts) && p.usualProducts.length > 0
+            ? p.usualProducts
+            : seed?.usualProducts
+              ? clone(seed.usualProducts)
+              : parseProductList([], p.category),
+        previousPerformance:
+          Array.isArray(p.previousPerformance) && p.previousPerformance.length > 0
+            ? p.previousPerformance
+            : seed?.previousPerformance
+              ? clone(seed.previousPerformance)
+              : [],
+        priorDeliveries:
+          Array.isArray(p.priorDeliveries) && p.priorDeliveries.length > 0
+            ? p.priorDeliveries
+            : seed?.priorDeliveries
+              ? clone(seed.priorDeliveries)
+              : [],
+      };
+    });
+    saveComparisonProfiles(hydrated);
+    return hydrated;
   } catch {
-    return [...VENDOR_BACKGROUND_PROFILES];
+    return clone(VENDOR_BACKGROUND_PROFILES);
   }
 }
 
@@ -320,11 +392,12 @@ export const store = {
     }
 
     const sessionUser = createSessionUser(newAccount.user);
+    const category = input.category || 'Industrial & Logistics';
     const newVendor = {
       id: nextVendorId,
       name: input.companyName.trim(),
       shortName: input.companyName.trim(),
-      category: input.category,
+      category,
       contactName: input.contactName.trim(),
       location: (input.location || 'Bengaluru').trim(),
       email: normalizedEmail,
@@ -342,6 +415,9 @@ export const store = {
       overallScore: 0,
       totalSpend: 0,
       joinedDate: new Date().toISOString().slice(0, 10),
+      usualProducts: parseProductList(input.usualProducts, category),
+      previousPerformance: [],
+      deliveryHistory: [],
     };
 
     this.snapshot = {
@@ -434,32 +510,46 @@ export const store = {
       return;
     }
 
-    const exists = this.snapshot.vendors.some((v) => v.id === id);
+    const existingVendor = this.snapshot.vendors.find((v) => v.id === id);
+    const normalizedUpdates = { ...updates };
+    if ('usualProducts' in normalizedUpdates) {
+      normalizedUpdates.usualProducts = parseProductList(
+        normalizedUpdates.usualProducts,
+        normalizedUpdates.category || existingVendor?.category || 'Industrial & Logistics'
+      );
+    }
+
+    const exists = Boolean(existingVendor);
     const nextVendors = exists
-      ? this.snapshot.vendors.map((v) => (v.id === id ? { ...v, ...updates } : v))
+      ? this.snapshot.vendors.map((v) => (v.id === id ? { ...v, ...normalizedUpdates } : v))
       : [
           {
             id,
-            name: updates.name || 'Vendor Partner',
-            shortName: updates.name || 'Vendor Partner',
-            category: updates.category || 'Industrial & Logistics',
-            contactName: updates.contactName || '',
-            location: updates.location || 'Bengaluru',
-            email: updates.email || '',
-            phone: updates.phone || '',
-            address: updates.address || '',
-            taxId: updates.taxId || 'Pending GSTIN',
-            paymentTerms: updates.paymentTerms || 'Net 30',
-            bankAccountMasked: updates.bankAccountMasked || '•••• 0000 (Pending Setup)',
-            status: updates.status || (this.user?.role === 'vendor' ? 'Under Review' : 'Active'),
-            rating: updates.rating ?? 0,
-            onTimeRate: updates.onTimeRate ?? 0,
-            qualityScore: updates.qualityScore ?? 0,
-            fulfilmentRate: updates.fulfilmentRate ?? 0,
-            invoiceAccuracy: updates.invoiceAccuracy ?? 0,
-            overallScore: updates.overallScore ?? 0,
-            totalSpend: updates.totalSpend ?? 0,
+            name: normalizedUpdates.name || 'Vendor Partner',
+            shortName: normalizedUpdates.name || 'Vendor Partner',
+            category: normalizedUpdates.category || 'Industrial & Logistics',
+            contactName: normalizedUpdates.contactName || '',
+            location: normalizedUpdates.location || 'Bengaluru',
+            email: normalizedUpdates.email || '',
+            phone: normalizedUpdates.phone || '',
+            address: normalizedUpdates.address || '',
+            taxId: normalizedUpdates.taxId || 'Pending GSTIN',
+            paymentTerms: normalizedUpdates.paymentTerms || 'Net 30',
+            bankAccountMasked: normalizedUpdates.bankAccountMasked || '•••• 0000 (Pending Setup)',
+            status: normalizedUpdates.status || (this.user?.role === 'vendor' ? 'Under Review' : 'Active'),
+            rating: normalizedUpdates.rating ?? 0,
+            onTimeRate: normalizedUpdates.onTimeRate ?? 0,
+            qualityScore: normalizedUpdates.qualityScore ?? 0,
+            fulfilmentRate: normalizedUpdates.fulfilmentRate ?? 0,
+            invoiceAccuracy: normalizedUpdates.invoiceAccuracy ?? 0,
+            overallScore: normalizedUpdates.overallScore ?? 0,
+            totalSpend: normalizedUpdates.totalSpend ?? 0,
             joinedDate: new Date().toISOString().slice(0, 10),
+            usualProducts:
+              normalizedUpdates.usualProducts ||
+              parseProductList([], normalizedUpdates.category || 'Industrial & Logistics'),
+            previousPerformance: [],
+            deliveryHistory: [],
           },
           ...this.snapshot.vendors,
         ];
@@ -467,11 +557,25 @@ export const store = {
     this.snapshot = { ...this.snapshot, vendors: nextVendors };
     saveSnapshot(this.snapshot);
 
+    if (this.comparisonProfiles.some((p) => p.vendorId === id)) {
+      this.comparisonProfiles = this.comparisonProfiles.map((p) =>
+        p.vendorId === id
+          ? {
+              ...p,
+              vendorName: normalizedUpdates.name || p.vendorName,
+              category: normalizedUpdates.category || p.category,
+              usualProducts: normalizedUpdates.usualProducts || p.usualProducts,
+            }
+          : p
+      );
+      saveComparisonProfiles(this.comparisonProfiles);
+    }
+
     if (this.user && this.user.role === 'vendor' && this.user.vendorId === id) {
       this.user = {
         ...this.user,
-        organization: updates.name || this.user.organization,
-        name: updates.contactName || this.user.name,
+        organization: normalizedUpdates.name || this.user.organization,
+        name: normalizedUpdates.contactName || this.user.name,
       };
       saveStoredUser(this.user, true);
     }
@@ -479,7 +583,7 @@ export const store = {
     this.addToast({
       type: 'success',
       title: 'Vendor profile updated',
-      description: `Changes saved for ${updates.name || id} and synced with Buyer Portal.`,
+      description: `Changes saved for ${normalizedUpdates.name || id} and synced with Buyer Portal.`,
     });
     this.notify();
   },

@@ -1,4 +1,4 @@
-import { bindChartTooltips, renderBarChartSvg, renderDonutChartSvg } from '../charts.js';
+import { bindChartTooltips, renderBarChartSvg, renderDonutChartSvg, renderLineChartSvg } from '../charts.js';
 import {
   closeModal,
   openConfirmDialog,
@@ -10,6 +10,7 @@ import {
   renderStatusBadge,
   renderThreeWayMatchCard,
 } from '../components.js';
+import { CATEGORY_DEFAULT_PRODUCTS } from '../data.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import {
@@ -24,11 +25,345 @@ const uiState = {
   vendors: { search: '', status: 'All' },
   pos: { search: '', status: 'All' },
   deliveries: { search: '', status: 'All' },
+  deliveryHistoryVendor: 'All',
   grns: { search: '', status: 'All' },
   perf: { search: '', status: 'All' },
+  perfTrendVendorId: '',
   invoices: { search: '', status: 'All' },
   payments: { search: '', status: 'All' },
 };
+
+function getVendorUsualProducts(vendor, purchaseOrders = []) {
+  const base =
+    Array.isArray(vendor?.usualProducts) && vendor.usualProducts.length > 0
+      ? vendor.usualProducts
+      : CATEGORY_DEFAULT_PRODUCTS[vendor?.category] || ['General Procurement Supplies'];
+  const poItems = purchaseOrders
+    .filter((po) => po.vendorId === vendor?.id)
+    .flatMap((po) => (po.items || []).map((it) => it.description))
+    .filter(Boolean);
+
+  const seen = new Set(base.map((p) => p.toLowerCase()));
+  const merged = [...base];
+  for (const item of poItems) {
+    if (!seen.has(item.toLowerCase())) {
+      seen.add(item.toLowerCase());
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+function getVendorPreviousPerformance(vendor) {
+  const history = Array.isArray(vendor?.previousPerformance) ? [...vendor.previousPerformance] : [];
+  if (history.length > 0) {
+    // Keep Q4 / latest row aligned with live score if updated by ratings
+    const lastIdx = history.length - 1;
+    history[lastIdx] = {
+      ...history[lastIdx],
+      deliveryRate: vendor.onTimeRate ?? history[lastIdx].deliveryRate,
+      qualityScore: vendor.qualityScore ?? history[lastIdx].qualityScore,
+      fulfilmentRate: vendor.fulfilmentRate ?? history[lastIdx].fulfilmentRate,
+      invoiceAccuracy: vendor.invoiceAccuracy ?? history[lastIdx].invoiceAccuracy,
+      overallScore: Number(vendor.overallScore ?? history[lastIdx].overallScore),
+    };
+  }
+  return history;
+}
+
+function getPerformanceTrendInfo(vendor) {
+  const hist = getVendorPreviousPerformance(vendor);
+  if (hist.length < 2) {
+    return { delta: null, label: 'New baseline', tone: 'slate' };
+  }
+  const prev = Number(hist[hist.length - 2].overallScore || 0);
+  const curr = Number(hist[hist.length - 1].overallScore || 0);
+  const diff = Number((curr - prev).toFixed(1));
+  if (diff > 0) return { delta: diff, label: `+${diff}% vs ${hist[hist.length - 2].period}`, tone: 'emerald' };
+  if (diff < 0) return { delta: diff, label: `${diff}% vs ${hist[hist.length - 2].period}`, tone: 'red' };
+  return { delta: 0, label: `0.0% vs ${hist[hist.length - 2].period}`, tone: 'slate' };
+}
+
+function getVendorDeliveryHistory(vendor, snapshot, comparisonProfiles = []) {
+  if (!vendor) return [];
+  const { purchaseOrders = [], deliveries = [], grns = [] } = snapshot;
+
+  const liveRecords = deliveries
+    .filter((d) => d.vendorId === vendor.id)
+    .map((d) => {
+      const po = purchaseOrders.find((p) => p.id === d.poId);
+      const grn = grns.find((g) => g.poId === d.poId);
+      const productsStr =
+        po?.items?.map((it) => `${it.description} (${it.quantity})`).join(', ') ||
+        po?.title ||
+        'Scheduled Shipment';
+      const targetDate = po?.expectedDeliveryDate || d.estimatedArrival;
+      const actualDate = d.deliveredDate || d.estimatedArrival || d.dispatchDate;
+      let daysVariance = 0;
+      if (d.status === 'Delivered' && targetDate && actualDate) {
+        daysVariance = Math.round((new Date(actualDate) - new Date(targetDate)) / 86400000);
+      } else if (d.status === 'Delayed') {
+        daysVariance = 2;
+      }
+      return {
+        id: d.id,
+        date: actualDate || d.dispatchDate,
+        poRef: d.poId,
+        clientOrFacility: 'Veridian Buyer Receiving Dock',
+        productsDelivered: productsStr,
+        quantitySummary: po ? `${po.items.reduce((s, it) => s + Number(it.quantity), 0)} units` : '—',
+        carrier: d.carrier,
+        outcome: d.status,
+        daysVariance,
+        qualityRating: grn
+          ? grn.receivedQty > 0
+            ? Math.round((grn.acceptedQty / grn.receivedQty) * 100)
+            : 100
+          : vendor.qualityScore || null,
+        contractValue: po?.totalAmount || 0,
+        note: d.delayReason || d.milestones?.[d.milestones.length - 1]?.note || 'Live shipment record',
+        isLive: true,
+      };
+    });
+
+  const seededHistory = (vendor.deliveryHistory || []).map((h) => ({ ...h, isLive: false }));
+
+  const seenRefs = new Set([
+    ...liveRecords.map((r) => `${r.poRef}|${r.date}`),
+    ...seededHistory.map((r) => `${r.id}|${r.poRef || r.productsDelivered}`),
+  ]);
+
+  const profile = comparisonProfiles.find((p) => p.vendorId === vendor.id);
+  const extraProfileHistory = (profile?.priorDeliveries || [])
+    .filter((d) => !seenRefs.has(`${d.id}|${d.contractTitle}`))
+    .map((d) => ({
+      id: d.id,
+      date: d.deliveryDate,
+      poRef: d.id,
+      clientOrFacility: d.clientCompany,
+      productsDelivered: d.contractTitle,
+      quantitySummary: 'Verified Lot',
+      carrier: 'Partner Freight',
+      outcome: d.outcome,
+      daysVariance: d.daysVariance ?? 0,
+      qualityRating: d.qualityRating ?? vendor.qualityScore,
+      contractValue: d.contractValue || 0,
+      note: d.clientFeedback || 'Verified prior client delivery',
+      isLive: false,
+    }));
+
+  return [...liveRecords, ...seededHistory, ...extraProfileHistory].sort((a, b) =>
+    String(b.date || '').localeCompare(String(a.date || ''))
+  );
+}
+
+function renderProductChips(products, maxVisible = 2) {
+  if (!products || products.length === 0) {
+    return `<span class="text-xs text-slate-400">Not specified</span>`;
+  }
+  const visible = products.slice(0, maxVisible);
+  const remaining = products.length - visible.length;
+  return `
+    <div class="product-chip-list">
+      ${visible
+        .map(
+          (prod) => `
+        <span class="product-chip">
+          ${icon('package-check', 'icon-xs')}
+          <span>${escapeHtml(prod)}</span>
+        </span>
+      `
+        )
+        .join('')}
+      ${remaining > 0 ? `<span class="product-chip-more">+${remaining} more</span>` : ''}
+    </div>
+  `;
+}
+
+function renderVarianceLabel(daysVariance, outcome) {
+  if (outcome === 'In Transit' || outcome === 'Scheduled') {
+    return `<span class="text-xs text-slate-500">En route</span>`;
+  }
+  if (daysVariance === 0) return `<span class="font-mono text-xs text-emerald-700">On-Time (0d)</span>`;
+  if (daysVariance < 0) return `<span class="font-mono text-xs text-emerald-700">${Math.abs(daysVariance)}d early</span>`;
+  return `<span class="font-mono text-xs text-red-600">+${daysVariance}d late</span>`;
+}
+
+export function openVendorDossierModal(vendorId) {
+  const { snapshot, comparisonProfiles } = store;
+  const vendor = snapshot.vendors.find((v) => v.id === vendorId);
+  if (!vendor) return;
+
+  const usualProducts = getVendorUsualProducts(vendor, snapshot.purchaseOrders);
+  const prevPerf = getVendorPreviousPerformance(vendor);
+  const trend = getPerformanceTrendInfo(vendor);
+  const historyRows = getVendorDeliveryHistory(vendor, snapshot, comparisonProfiles);
+  const vendorDealRatings = snapshot.dealRatings.filter((r) => r.vendorId === vendor.id);
+
+  openModal({
+    title: `${vendor.name} · Supplier History & Catalog`,
+    subtitle: `${vendor.id} · ${vendor.category} · ${vendor.location || 'India'} · ${vendor.contactName}`,
+    size: 'xl',
+    bodyHtml: `
+      <div class="space-y-5">
+        <!-- Summary Strip -->
+        <div class="grid grid-cols-1 sm-grid-3 gap-3">
+          <div class="match-box">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs font-medium text-slate-500">Current Weighted Score</p>
+              ${renderStatusBadge(vendor.status)}
+            </div>
+            <div class="mt-1.5 flex items-baseline gap-2">
+              <p class="font-mono text-xl font-bold text-slate-900 tabular-nums">${Number(vendor.overallScore || 0).toFixed(1)}%</p>
+              <span class="status-badge badge-${trend.tone === 'emerald' ? 'emerald' : trend.tone === 'red' ? 'red' : 'slate'}">${escapeHtml(trend.label)}</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">Delivery ${vendor.onTimeRate}% · QA ${vendor.qualityScore}% · Fulfilment ${vendor.fulfilmentRate ?? 0}%</p>
+          </div>
+          <div class="match-box">
+            <p class="text-xs font-medium text-slate-500">Delivery Track Record</p>
+            <p class="mt-1.5 font-mono text-xl font-bold text-slate-900 tabular-nums">${historyRows.length} Deliveries</p>
+            <p class="mt-1 text-xs text-slate-500">
+              ${historyRows.filter((r) => r.daysVariance <= 0 && r.outcome !== 'Delayed' && r.outcome !== 'Quality Escalation').length} on-time · Terms ${escapeHtml(vendor.paymentTerms)}
+            </p>
+          </div>
+          <div class="match-box">
+            <p class="text-xs font-medium text-slate-500">Buyer Deal Rating &amp; Contact</p>
+            <div class="mt-1.5">
+              ${
+                vendorDealRatings.length > 0
+                  ? renderStarDisplay(
+                      vendorDealRatings.reduce((s, r) => s + r.overallRating, 0) / vendorDealRatings.length,
+                      'sm'
+                    )
+                  : `<span class="text-sm font-semibold text-slate-800">Rating ${vendor.rating ?? Math.round(vendor.overallScore)}%</span>`
+              }
+            </div>
+            <p class="mt-1 text-xs text-slate-500 truncate">${escapeHtml(vendor.email)} · ${escapeHtml(vendor.phone)}</p>
+          </div>
+        </div>
+
+        <!-- 1. Usual Products Delivered -->
+        <div class="rounded-xl border bg-slate-50 p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-blue-600">${icon('package-check', 'icon-md')}</span>
+              <h3 class="text-sm font-semibold text-slate-900">Products Usually Supplied &amp; Delivered</h3>
+            </div>
+            <span class="text-xs text-slate-500">${escapeHtml(vendor.category)}</span>
+          </div>
+          ${renderProductChips(usualProducts, 12)}
+        </div>
+
+        <!-- 2. Previous Performance History -->
+        <div class="card card-overflow">
+          <div class="card-header-bordered">
+            <div>
+              <h3 class="text-sm font-semibold text-slate-900">Previous Performance History (Quarterly SLA)</h3>
+              <p class="text-xs text-slate-500">Historical progression across Delivery (40%), Quality (30%), Fulfilment (20%), and Invoice Accuracy (10%)</p>
+            </div>
+            <span class="text-purple-600">${icon('trending-up', 'icon-md')}</span>
+          </div>
+          ${
+            prevPerf.length === 0
+              ? `<div class="p-4 text-xs text-slate-500">New vendor baseline — quarterly historical scorecards will populate after initial orders complete.</div>`
+              : `<div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Period</th>
+                        <th class="text-right">Delivery (40%)</th>
+                        <th class="text-right">Quality (30%)</th>
+                        <th class="text-right">Fulfilment (20%)</th>
+                        <th class="text-right">Invoice Acc. (10%)</th>
+                        <th class="text-right">Orders</th>
+                        <th class="text-right">Overall Score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${prevPerf
+                        .map(
+                          (qRow, idx) => `
+                        <tr>
+                          <td class="font-mono text-xs font-semibold text-slate-900 whitespace-nowrap">
+                            ${escapeHtml(qRow.period)}${idx === prevPerf.length - 1 ? ' <span class="text-blue-600">(Current)</span>' : ''}
+                          </td>
+                          <td class="text-right font-mono tabular-nums">${qRow.deliveryRate}%</td>
+                          <td class="text-right font-mono tabular-nums">${qRow.qualityScore}%</td>
+                          <td class="text-right font-mono tabular-nums">${qRow.fulfilmentRate}%</td>
+                          <td class="text-right font-mono tabular-nums">${qRow.invoiceAccuracy}%</td>
+                          <td class="text-right font-mono tabular-nums">${qRow.ordersDelivered}</td>
+                          <td class="text-right font-mono font-bold text-blue-700 tabular-nums">${Number(qRow.overallScore).toFixed(1)}%</td>
+                        </tr>
+                      `
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
+          }
+        </div>
+
+        <!-- 3. Complete Delivery History -->
+        <div class="card card-overflow">
+          <div class="card-header-bordered">
+            <div>
+              <h3 class="text-sm font-semibold text-slate-900">Vendor Delivery History</h3>
+              <p class="text-xs text-slate-500">Past completed dispatches, carrier tracking outcomes, products delivered, and active orders</p>
+            </div>
+            <span class="text-blue-600">${icon('history', 'icon-md')}</span>
+          </div>
+          ${
+            historyRows.length === 0
+              ? `<div class="p-4 text-xs text-slate-500">No deliveries logged yet for ${escapeHtml(vendor.name)}.</div>`
+              : `<div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Date / Ref</th>
+                        <th>Products Delivered</th>
+                        <th>Receiving Hub / Client</th>
+                        <th>Carrier</th>
+                        <th>Outcome &amp; Schedule</th>
+                        <th class="text-right">QA</th>
+                        <th class="text-right">Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${historyRows
+                        .map(
+                          (row) => `
+                        <tr>
+                          <td class="whitespace-nowrap">
+                            <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${formatDate(row.date)}</p>
+                            <p class="font-mono text-xs text-slate-500">${escapeHtml(row.poRef)}</p>
+                          </td>
+                          <td>
+                            <p class="font-medium text-slate-900">${escapeHtml(row.productsDelivered)}</p>
+                            <p class="text-xs text-slate-500">${escapeHtml(row.quantitySummary || '')}${row.note ? ` · ${escapeHtml(row.note)}` : ''}</p>
+                          </td>
+                          <td class="text-xs text-slate-700">${escapeHtml(row.clientOrFacility)}</td>
+                          <td class="text-xs text-slate-600 whitespace-nowrap">${escapeHtml(row.carrier)}</td>
+                          <td class="whitespace-nowrap">
+                            <div class="space-y-1">
+                              ${renderStatusBadge(row.outcome)}
+                              <div>${renderVarianceLabel(row.daysVariance, row.outcome)}</div>
+                            </div>
+                          </td>
+                          <td class="text-right font-mono font-semibold tabular-nums">${row.qualityRating != null ? `${row.qualityRating}%` : '—'}</td>
+                          <td class="text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">${row.contractValue ? formatCurrency(row.contractValue) : '—'}</td>
+                        </tr>
+                      `
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
+          }
+        </div>
+      </div>
+    `,
+  });
+}
 
 function bindDataTableControls(root, stateBucket, rerender) {
   const searchEl = root.querySelector('[data-table-search]');
@@ -335,8 +670,8 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
             <thead>
               <tr>
                 <th>Vendor</th>
-                <th>Contact Person</th>
-                <th>Location &amp; Rating</th>
+                <th>Usual Delivered Products</th>
+                <th>Location &amp; Score</th>
                 <th>Status</th>
                 <th class="text-right">Action</th>
               </tr>
@@ -346,35 +681,40 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
                 vendors.length === 0
                   ? `<tr><td colspan="5" class="py-8 text-center text-xs text-slate-500">No vendors registered yet. Registered vendor profiles will appear here automatically.</td></tr>`
                   : vendors
-                      .map(
-                        (v) => `
+                      .map((v) => {
+                        const products = getVendorUsualProducts(v, purchaseOrders);
+                        const trend = getPerformanceTrendInfo(v);
+                        return `
                     <tr>
                       <td>
                         <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
-                        <p class="font-mono text-xs text-slate-500">${escapeHtml(v.id)}</p>
+                        <p class="font-mono text-xs text-slate-500">${escapeHtml(v.id)} · ${escapeHtml(v.contactName)}</p>
                       </td>
-                      <td>
-                        <p class="text-slate-800">${escapeHtml(v.contactName)}</p>
-                        <p class="text-xs text-slate-500">${escapeHtml(v.email)}</p>
-                      </td>
+                      <td>${renderProductChips(products, 2)}</td>
                       <td class="text-xs text-slate-600">
                         <p class="font-medium text-slate-800">${escapeHtml(v.location || '—')}</p>
-                        <p class="font-mono text-slate-500">Rating: ${v.rating ?? Math.round(v.overallScore)}%</p>
+                        <p class="font-mono text-slate-500">Score: ${Number(v.overallScore || v.rating || 0).toFixed(1)}% · ${escapeHtml(trend.label)}</p>
                       </td>
                       <td>${renderStatusBadge(v.status)}</td>
                       <td class="text-right">
-                        ${
-                          v.status === 'Under Review'
-                            ? `<button type="button" data-approve-vendor="${escapeHtml(v.id)}" class="btn btn-sm btn-emerald">
-                                ${icon('check-circle-2', 'icon-sm')}
-                                <span>Approve</span>
-                              </button>`
-                            : `<button type="button" data-nav="/buyer/vendors" class="btn btn-sm btn-outline">Manage</button>`
-                        }
+                        <div class="inline-flex items-center gap-2">
+                          <button type="button" data-vendor-dossier="${escapeHtml(v.id)}" class="btn btn-sm btn-outline">
+                            ${icon('history', 'icon-sm')}
+                            <span>History</span>
+                          </button>
+                          ${
+                            v.status === 'Under Review'
+                              ? `<button type="button" data-approve-vendor="${escapeHtml(v.id)}" class="btn btn-sm btn-emerald">
+                                  ${icon('check-circle-2', 'icon-sm')}
+                                  <span>Approve</span>
+                                </button>`
+                              : ''
+                          }
+                        </div>
                       </td>
                     </tr>
-                  `
-                      )
+                  `;
+                      })
                       .join('')
               }
             </tbody>
@@ -388,6 +728,11 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
     html,
     bind: (root) => {
       bindChartTooltips(root);
+      root.querySelectorAll('[data-vendor-dossier]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openVendorDossierModal(btn.getAttribute('data-vendor-dossier'));
+        });
+      });
       root.querySelectorAll('[data-approve-vendor]').forEach((btn) => {
         btn.addEventListener('click', () => {
           store.updateVendor(btn.getAttribute('data-approve-vendor'), { status: 'Active' });
@@ -398,28 +743,31 @@ export function renderBuyerOverviewPage({ navigate, rerender }) {
   };
 }
 
-/* 2. VENDOR MANAGEMENT (Manage/Approve/Edit/Delete only — Buyers cannot add vendors) */
+/* 2. VENDOR MANAGEMENT (Manage/Approve/Edit/Delete + Vendor History & Products Dossier) */
 export function renderVendorManagementPage({ rerender }) {
-  const { vendors } = store.snapshot;
+  const { vendors, purchaseOrders } = store.snapshot;
   const { search, status } = uiState.vendors;
   const q = search.trim().toLowerCase();
 
   const filtered = vendors.filter((v) => {
     const matchesStatus = status === 'All' || v.status === status;
+    const productsText = getVendorUsualProducts(v, purchaseOrders).join(' ').toLowerCase();
     const matchesSearch =
       !q ||
       v.name.toLowerCase().includes(q) ||
       v.id.toLowerCase().includes(q) ||
       (v.location || '').toLowerCase().includes(q) ||
       v.category.toLowerCase().includes(q) ||
-      v.contactName.toLowerCase().includes(q);
+      v.contactName.toLowerCase().includes(q) ||
+      productsText.includes(q);
     return matchesStatus && matchesSearch;
   });
 
   const openEditVendorModal = (vendor) => {
+    const productsStr = getVendorUsualProducts(vendor, purchaseOrders).join(', ');
     openModal({
       title: `Manage Vendor · ${vendor.id}`,
-      subtitle: 'Update supplier approval status, location, payment terms, and contact details.',
+      subtitle: 'Update supplier approval status, usual delivered products, payment terms, and contact details.',
       bodyHtml: `
         <form id="edit-vendor-form" class="space-y-4">
           <div class="grid grid-cols-1 sm-grid-2 gap-4">
@@ -475,6 +823,10 @@ export function renderVendorManagementPage({ rerender }) {
               </select>
             </div>
             <div class="sm-col-span-2">
+              <label class="field-label">Usual Products Delivered (comma-separated)</label>
+              <input name="usualProducts" type="text" value="${escapeHtml(productsStr)}" placeholder="e.g., Industrial Fasteners, Dock Safety Kits" class="input" />
+            </div>
+            <div class="sm-col-span-2">
               <label class="field-label">Account Status</label>
               <select name="status" class="select">
                 ${['Active', 'Inactive', 'Under Review', 'Suspended']
@@ -507,6 +859,7 @@ export function renderVendorManagementPage({ rerender }) {
             phone: String(fd.get('phone') || ''),
             taxId: String(fd.get('taxId') || ''),
             paymentTerms: String(fd.get('paymentTerms') || 'Net 30'),
+            usualProducts: String(fd.get('usualProducts') || ''),
             status: String(fd.get('status') || 'Active'),
             address: String(fd.get('address') || ''),
           });
@@ -523,7 +876,7 @@ export function renderVendorManagementPage({ rerender }) {
         tableId: 'vendors',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search vendor ID, name, location, or contact...',
+        searchPlaceholder: 'Search vendor ID, name, location, contact, or product...',
         filterOptions: ['All', 'Active', 'Inactive', 'Under Review', 'Suspended'],
         activeFilter: status,
         emptyTitle: 'No registered vendors found',
@@ -540,9 +893,13 @@ export function renderVendorManagementPage({ rerender }) {
             render: (v) => `
               <div>
                 <p class="font-semibold text-slate-900">${escapeHtml(v.name)}</p>
-                <p class="text-xs text-slate-500">${escapeHtml(v.category)}</p>
+                <p class="text-xs text-slate-500">${escapeHtml(v.category)} · ${escapeHtml(v.location || '—')}</p>
               </div>
             `,
+          },
+          {
+            header: 'Usually Delivers (Products)',
+            render: (v) => renderProductChips(getVendorUsualProducts(v, purchaseOrders), 2),
           },
           {
             header: 'Contact Person',
@@ -554,13 +911,17 @@ export function renderVendorManagementPage({ rerender }) {
             `,
           },
           {
-            header: 'Location',
-            render: (v) => `<span class="text-slate-800">${escapeHtml(v.location || '—')}</span>`,
-          },
-          {
-            header: 'Rating',
+            header: 'Rating & Trend',
             align: 'right',
-            render: (v) => `<span class="font-mono font-semibold text-slate-900 tabular-nums">${v.rating ?? Math.round(v.overallScore)}%</span>`,
+            render: (v) => {
+              const trend = getPerformanceTrendInfo(v);
+              return `
+                <div>
+                  <span class="font-mono font-semibold text-slate-900 tabular-nums">${v.rating ?? Math.round(v.overallScore)}%</span>
+                  <p class="font-mono text-[11px] ${trend.tone === 'emerald' ? 'text-emerald-700' : trend.tone === 'red' ? 'text-red-600' : 'text-slate-500'}">${escapeHtml(trend.label)}</p>
+                </div>
+              `;
+            },
           },
           {
             header: 'Status',
@@ -571,6 +932,10 @@ export function renderVendorManagementPage({ rerender }) {
             align: 'right',
             render: (v) => `
               <div class="inline-flex items-center gap-2">
+                <button type="button" data-vendor-dossier="${escapeHtml(v.id)}" class="btn btn-xs btn-outline">
+                  ${icon('history', 'icon-sm')}
+                  <span>History &amp; Products</span>
+                </button>
                 ${
                   v.status === 'Under Review'
                     ? `<button type="button" data-approve-id="${escapeHtml(v.id)}" class="btn btn-xs btn-emerald">
@@ -601,6 +966,11 @@ export function renderVendorManagementPage({ rerender }) {
         uiState.vendors.search = '';
         uiState.vendors.status = 'All';
         rerender();
+      });
+      root.querySelectorAll('[data-vendor-dossier]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openVendorDossierModal(btn.getAttribute('data-vendor-dossier'));
+        });
       });
       root.querySelectorAll('[data-approve-id]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -929,9 +1299,10 @@ export function renderPurchaseOrderManagementPage({ rerender }) {
   };
 }
 
-/* 4. DELIVERY TRACKING */
+/* 4. DELIVERY TRACKING + VENDOR DELIVERY HISTORY & USUAL PRODUCTS */
 export function renderDeliveryTrackingPage({ rerender }) {
-  const { deliveries } = store.snapshot;
+  const { snapshot, comparisonProfiles } = store;
+  const { deliveries, vendors, purchaseOrders } = snapshot;
   const { search, status } = uiState.deliveries;
   const q = search.trim().toLowerCase();
 
@@ -945,6 +1316,19 @@ export function renderDeliveryTrackingPage({ rerender }) {
       d.carrier.toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
   });
+
+  const selectedVendorId = uiState.deliveryHistoryVendor || 'All';
+  const selectedVendorObj = vendors.find((v) => v.id === selectedVendorId) || null;
+  const historyVendors = selectedVendorObj ? [selectedVendorObj] : vendors;
+  const combinedHistory = historyVendors
+    .flatMap((v) =>
+      getVendorDeliveryHistory(v, snapshot, comparisonProfiles).map((row) => ({
+        ...row,
+        vendorId: v.id,
+        vendorName: v.name,
+      }))
+    )
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
   const openTimelineModal = (del) => {
     openModal({
@@ -1040,6 +1424,111 @@ export function renderDeliveryTrackingPage({ rerender }) {
           },
         ],
       })}
+
+      <!-- Vendor Delivery History & Usual Supplied Products -->
+      <div class="card card-overflow">
+        <div class="card-header-bordered lg-flex-row">
+          <div>
+            <h2 class="section-title">Vendor Delivery History &amp; Usual Delivered Products</h2>
+            <p class="section-subtitle">
+              Inspect past shipments, schedule adherence, quality pass rates, and what products each supplier regularly delivers
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="del-history-vendor-select" class="select text-xs font-medium" style="width:auto;max-width:100%;padding:0.4rem 0.75rem;">
+              <option value="All" ${selectedVendorId === 'All' ? 'selected' : ''}>All Vendors (${vendors.length})</option>
+              ${vendors
+                .map(
+                  (v) =>
+                    `<option value="${escapeHtml(v.id)}" ${selectedVendorId === v.id ? 'selected' : ''}>${escapeHtml(v.id)} · ${escapeHtml(v.name)}</option>`
+                )
+                .join('')}
+            </select>
+            ${
+              selectedVendorObj
+                ? `<button type="button" id="del-open-dossier-btn" class="btn btn-sm btn-primary">
+                    ${icon('history', 'icon-sm')}
+                    <span>Full Vendor Dossier</span>
+                  </button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        ${
+          selectedVendorObj
+            ? `<div class="border-b bg-slate-50 px-5 py-3.5 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <p class="text-xs font-semibold text-slate-800">
+                    Products Usually Delivered by ${escapeHtml(selectedVendorObj.name)}
+                  </p>
+                  <span class="font-mono text-xs text-slate-500">
+                    On-Time SLA: ${selectedVendorObj.onTimeRate}% · QA: ${selectedVendorObj.qualityScore}%
+                  </span>
+                </div>
+                ${renderProductChips(getVendorUsualProducts(selectedVendorObj, purchaseOrders), 10)}
+              </div>`
+            : ''
+        }
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date / Ref</th>
+                <th>Vendor</th>
+                <th>Products Delivered</th>
+                <th>Receiving Facility / Client</th>
+                <th>Outcome &amp; Variance</th>
+                <th class="text-right">QA</th>
+                <th class="text-right">Value</th>
+                <th class="text-right">Dossier</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                combinedHistory.length === 0
+                  ? `<tr><td colspan="8" class="py-8 text-center text-xs text-slate-500">No historical delivery records available yet.</td></tr>`
+                  : combinedHistory
+                      .map(
+                        (row) => `
+                    <tr>
+                      <td class="whitespace-nowrap">
+                        <p class="font-mono text-xs font-semibold text-slate-900 tabular-nums">${formatDate(row.date)}</p>
+                        <p class="font-mono text-xs text-slate-500">${escapeHtml(row.poRef)}</p>
+                      </td>
+                      <td>
+                        <p class="font-medium text-slate-900">${escapeHtml(row.vendorName)}</p>
+                        <p class="text-xs text-slate-500">${escapeHtml(row.carrier)}</p>
+                      </td>
+                      <td>
+                        <p class="font-medium text-slate-800">${escapeHtml(row.productsDelivered)}</p>
+                        <p class="text-xs text-slate-500">${escapeHtml(row.quantitySummary || '')}</p>
+                      </td>
+                      <td class="text-xs text-slate-600">${escapeHtml(row.clientOrFacility)}</td>
+                      <td class="whitespace-nowrap">
+                        <div class="space-y-1">
+                          ${renderStatusBadge(row.outcome)}
+                          <div>${renderVarianceLabel(row.daysVariance, row.outcome)}</div>
+                        </div>
+                      </td>
+                      <td class="text-right font-mono font-semibold tabular-nums">${row.qualityRating != null ? `${row.qualityRating}%` : '—'}</td>
+                      <td class="text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">${row.contractValue ? formatCurrency(row.contractValue) : '—'}</td>
+                      <td class="text-right">
+                        <button type="button" data-vendor-dossier="${escapeHtml(row.vendorId)}" class="btn btn-xs btn-outline">
+                          ${icon('eye', 'icon-xs')}
+                          <span>Profile</span>
+                        </button>
+                      </td>
+                    </tr>
+                  `
+                      )
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   `;
 
@@ -1051,6 +1540,18 @@ export function renderDeliveryTrackingPage({ rerender }) {
         btn.addEventListener('click', () => {
           const del = deliveries.find((d) => d.id === btn.getAttribute('data-track-id'));
           if (del) openTimelineModal(del);
+        });
+      });
+      root.querySelector('#del-history-vendor-select')?.addEventListener('change', (e) => {
+        uiState.deliveryHistoryVendor = e.target.value;
+        rerender();
+      });
+      root.querySelector('#del-open-dossier-btn')?.addEventListener('click', () => {
+        if (selectedVendorObj) openVendorDossierModal(selectedVendorObj.id);
+      });
+      root.querySelectorAll('[data-vendor-dossier]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openVendorDossierModal(btn.getAttribute('data-vendor-dossier'));
         });
       });
     },
@@ -1266,6 +1767,17 @@ export function renderVendorPerformancePage({ rerender }) {
   const rankedVendors = [...vendors].sort((a, b) => b.overallScore - a.overallScore);
   const rankMap = new Map(rankedVendors.map((v, idx) => [v.id, idx + 1]));
 
+  const selectedPerfVendor =
+    rankedVendors.find((v) => v.id === uiState.perfTrendVendorId) || rankedVendors[0] || null;
+  const selectedPrevPerf = selectedPerfVendor ? getVendorPreviousPerformance(selectedPerfVendor) : [];
+  const selectedUsualProducts = selectedPerfVendor
+    ? getVendorUsualProducts(selectedPerfVendor, purchaseOrders)
+    : [];
+  const selectedDeliveryHist = selectedPerfVendor
+    ? getVendorDeliveryHistory(selectedPerfVendor, store.snapshot, store.comparisonProfiles).slice(0, 3)
+    : [];
+  const selectedTrend = selectedPerfVendor ? getPerformanceTrendInfo(selectedPerfVendor) : null;
+
   const chartData = vendors.map((v) => ({
     name: v.shortName || v.name,
     onTimeRate: v.onTimeRate,
@@ -1277,11 +1789,13 @@ export function renderVendorPerformancePage({ rerender }) {
 
   const filtered = rankedVendors.filter((v) => {
     const matchesStatus = status === 'All' || v.status === status;
+    const productsText = getVendorUsualProducts(v, purchaseOrders).join(' ').toLowerCase();
     const matchesSearch =
       !q ||
       v.name.toLowerCase().includes(q) ||
       (v.location || '').toLowerCase().includes(q) ||
-      v.category.toLowerCase().includes(q);
+      v.category.toLowerCase().includes(q) ||
+      productsText.includes(q);
     return matchesStatus && matchesSearch;
   });
 
@@ -1409,6 +1923,103 @@ export function renderVendorPerformancePage({ rerender }) {
         </div>
       </div>
 
+      ${
+        selectedPerfVendor
+          ? `<div class="card card-p5 space-y-4">
+              <div class="card-header">
+                <div>
+                  <h2 class="section-title">Previous Performance History &amp; Usual Products Inspector</h2>
+                  <p class="section-subtitle">
+                    Review historical quarterly SLA scores, past deliveries, and core products delivered by each vendor
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="perf-trend-vendor-select" class="select text-xs font-medium" style="width:auto;max-width:100%;padding:0.4rem 0.75rem;">
+                    ${rankedVendors
+                      .map(
+                        (v) =>
+                          `<option value="${escapeHtml(v.id)}" ${v.id === selectedPerfVendor.id ? 'selected' : ''}>#${rankMap.get(v.id)} ${escapeHtml(v.name)} (${Number(v.overallScore || 0).toFixed(1)}%)</option>`
+                      )
+                      .join('')}
+                  </select>
+                  <button type="button" data-vendor-dossier="${escapeHtml(selectedPerfVendor.id)}" class="btn btn-sm btn-primary">
+                    ${icon('history', 'icon-sm')}
+                    <span>Open Full Dossier</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 lg-grid-12 gap-6">
+                <div class="lg-col-span-7 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="text-xs font-semibold text-slate-700">
+                      Quarterly Performance Trend · ${escapeHtml(selectedPerfVendor.name)}
+                    </p>
+                    ${
+                      selectedTrend
+                        ? `<span class="status-badge badge-${selectedTrend.tone === 'emerald' ? 'emerald' : selectedTrend.tone === 'red' ? 'red' : 'slate'}">${escapeHtml(selectedTrend.label)}</span>`
+                        : ''
+                    }
+                  </div>
+                  <div class="h-60 w-full">
+                    ${
+                      selectedPrevPerf.length >= 2
+                        ? renderLineChartSvg({
+                            data: selectedPrevPerf,
+                            labelKey: 'period',
+                            series: [
+                              { key: 'deliveryRate', name: 'Delivery (40%)', color: '#2563EB', darkColor: '#60A5FA' },
+                              { key: 'qualityScore', name: 'Quality (30%)', color: '#7C3AED', darkColor: '#A78BFA' },
+                              { key: 'fulfilmentRate', name: 'Fulfilment (20%)', color: '#0284C7', darkColor: '#38BDF8' },
+                              { key: 'overallScore', name: 'Overall Score %', color: '#059669', darkColor: '#34D399' },
+                            ],
+                            domainMin: 50,
+                            domainMax: 100,
+                          })
+                        : `<div class="empty-box h-full text-xs text-slate-500">
+                            Historical quarterly trend populates after the vendor completes multiple procurement cycles.
+                          </div>`
+                    }
+                  </div>
+                </div>
+
+                <div class="lg-col-span-5 space-y-3">
+                  <div class="rounded-xl border bg-slate-50 p-3.5 space-y-2">
+                    <p class="text-xs font-semibold text-slate-800">Usual Delivered Products</p>
+                    ${renderProductChips(selectedUsualProducts, 6)}
+                  </div>
+
+                  <div class="rounded-xl border p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <p class="text-xs font-semibold text-slate-800">Recent Delivery History</p>
+                      <span class="font-mono text-[11px] text-slate-500">${selectedDeliveryHist.length} shown</span>
+                    </div>
+                    ${
+                      selectedDeliveryHist.length === 0
+                        ? `<p class="text-xs text-slate-500">No deliveries logged yet.</p>`
+                        : selectedDeliveryHist
+                            .map(
+                              (row) => `
+                          <div class="flex items-start justify-between gap-2 border-t pt-2 text-xs">
+                            <div class="min-w-0">
+                              <p class="font-medium text-slate-900 truncate">${escapeHtml(row.productsDelivered)}</p>
+                              <p class="text-slate-500">${formatDate(row.date)} · ${escapeHtml(row.clientOrFacility)}</p>
+                            </div>
+                            <div class="shrink-0 text-right">
+                              ${renderStatusBadge(row.outcome)}
+                            </div>
+                          </div>
+                        `
+                            )
+                            .join('')
+                    }
+                  </div>
+                </div>
+              </div>
+            </div>`
+          : ''
+      }
+
       <!-- Post-Deal Vendor Ratings Section -->
       <div class="card card-p5 space-y-4">
         <div class="card-header">
@@ -1490,7 +2101,7 @@ export function renderVendorPerformancePage({ rerender }) {
         tableId: 'perf',
         data: filtered,
         searchQuery: search,
-        searchPlaceholder: 'Search vendor scorecard...',
+        searchPlaceholder: 'Search vendor scorecard or products...',
         filterOptions: ['All', 'Active', 'Inactive', 'Under Review', 'Suspended'],
         activeFilter: status,
         columns: [
@@ -1499,11 +2110,14 @@ export function renderVendorPerformancePage({ rerender }) {
             render: (v) => `<span class="font-mono text-xs font-bold text-slate-700 tabular-nums">#${rankMap.get(v.id) || '-'}</span>`,
           },
           {
-            header: 'Vendor',
+            header: 'Vendor & Usual Products',
             render: (v) => `
-              <div>
-                <p class="font-semibold text-slate-900">${escapeHtml(v.shortName || v.name)}</p>
-                <p class="text-xs text-slate-500">${escapeHtml(v.location || v.category)}</p>
+              <div class="space-y-1.5">
+                <div>
+                  <p class="font-semibold text-slate-900">${escapeHtml(v.shortName || v.name)}</p>
+                  <p class="text-xs text-slate-500">${escapeHtml(v.location || v.category)}</p>
+                </div>
+                ${renderProductChips(getVendorUsualProducts(v, purchaseOrders), 2)}
               </div>
             `,
           },
@@ -1523,17 +2137,21 @@ export function renderVendorPerformancePage({ rerender }) {
             render: (v) => `<span class="font-mono tabular-nums">${v.fulfilmentRate ?? 0}</span>`,
           },
           {
-            header: 'Invoice Accuracy (10%)',
+            header: 'Invoice Acc. (10%)',
             align: 'right',
             render: (v) => `<span class="font-mono tabular-nums">${v.invoiceAccuracy}</span>`,
           },
           {
-            header: 'Deal Rating',
+            header: 'Previous Trend',
             render: (v) => {
+              const trend = getPerformanceTrendInfo(v);
               const stats = vendorRatingStats.get(v.id);
-              return stats
-                ? `<div class="flex items-center gap-1.5">${renderStarDisplay(stats.avg, 'sm')}<span class="text-xs text-slate-400">(${stats.count})</span></div>`
-                : `<span class="text-xs text-slate-400">Not rated</span>`;
+              return `
+                <div class="space-y-1">
+                  <span class="font-mono text-xs font-medium ${trend.tone === 'emerald' ? 'text-emerald-700' : trend.tone === 'red' ? 'text-red-600' : 'text-slate-500'}">${escapeHtml(trend.label)}</span>
+                  ${stats ? `<div>${renderStarDisplay(stats.avg, 'sm')}</div>` : ''}
+                </div>
+              `;
             },
           },
           {
@@ -1542,8 +2160,14 @@ export function renderVendorPerformancePage({ rerender }) {
             render: (v) => `<span class="font-mono font-bold text-blue-700 tabular-nums">${Number(v.overallScore || 0).toFixed(1)}%</span>`,
           },
           {
-            header: 'Standing',
-            render: (v) => renderStatusBadge(v.status),
+            header: 'Dossier',
+            align: 'right',
+            render: (v) => `
+              <button type="button" data-vendor-dossier="${escapeHtml(v.id)}" class="btn btn-xs btn-outline">
+                ${icon('history', 'icon-xs')}
+                <span>History</span>
+              </button>
+            `,
           },
         ],
       })}
@@ -1555,6 +2179,15 @@ export function renderVendorPerformancePage({ rerender }) {
     bind: (root) => {
       bindChartTooltips(root);
       bindDataTableControls(root, uiState.perf, rerender);
+      root.querySelector('#perf-trend-vendor-select')?.addEventListener('change', (e) => {
+        uiState.perfTrendVendorId = e.target.value;
+        rerender();
+      });
+      root.querySelectorAll('[data-vendor-dossier]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openVendorDossierModal(btn.getAttribute('data-vendor-dossier'));
+        });
+      });
       root.querySelectorAll('[data-rate-po]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const po = purchaseOrders.find((p) => p.id === btn.getAttribute('data-rate-po'));
